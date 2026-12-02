@@ -31,6 +31,29 @@ function Invoke-Json([string]$Uri, $Body) {
     Invoke-RestMethod -Uri $Uri -Method Post -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($json)) -TimeoutSec 10 | Out-Null
 }
 
+function Invoke-McpRequest {
+    # One JSON-RPC call to the MCP server (streamable HTTP). Returns @{ Result; SessionId }; error = exception.
+    param([string]$Uri, [string]$Token, [string]$SessionId, [string]$Method, [hashtable]$Params = @{}, [int]$Id = 1, [switch]$Notification)
+    $msg = @{ jsonrpc = '2.0'; method = $Method; params = $Params }
+    if (-not $Notification) { $msg.id = $Id }
+    $headers = @{ Accept = 'application/json, text/event-stream' }
+    if ($Token) { $headers['X-Grafana-Service-Account-Token'] = $Token }
+    if ($SessionId) { $headers['Mcp-Session-Id'] = $SessionId }
+    $json = $msg | ConvertTo-Json -Depth 20 -Compress
+    $r = Invoke-WebRequest -Uri $Uri -Method Post -Headers $headers -ContentType 'application/json' -UseBasicParsing `
+        -Body ([Text.Encoding]::UTF8.GetBytes($json)) -TimeoutSec 30
+    $sid = $SessionId
+    if ($r.Headers['Mcp-Session-Id']) { $sid = @($r.Headers['Mcp-Session-Id'])[0] }
+    if ($Notification) { return @{ Result = $null; SessionId = $sid } }
+    $text = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+    if ("$($r.Headers['Content-Type'])" -match 'event-stream') {
+        $text = (@($text -split "`r?`n" | Where-Object { $_ -like 'data:*' } | ForEach-Object { $_.Substring(5).Trim() }) | Select-Object -Last 1)
+    }
+    $resp = $text | ConvertFrom-Json
+    if ($resp.error) { throw "$Method - $($resp.error.message)" }
+    return @{ Result = $resp.result; SessionId = $sid }
+}
+
 function Wait-Until([scriptblock]$Condition, [int]$Seconds) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $deadline) {
@@ -62,7 +85,15 @@ if ($installed -and $installed.StackVersion) {
 
 # ---------------------------------------------------------------------
 Write-Step 'Services'
-foreach ($id in 'obs-prometheus', 'obs-loki', 'obs-tempo', 'obs-alloy', 'obs-grafana') {
+$serviceList = @('obs-prometheus', 'obs-loki', 'obs-tempo', 'obs-alloy', 'obs-grafana')
+$httpsUrl = ''
+if ($installed -and $installed.PSObject.Properties['EnableHttps'] -and $installed.EnableHttps) {
+    $serviceList += 'obs-caddy'
+    $httpsUrl = [string]$installed.HttpsUrl
+}
+$mcpEnabled = [bool]($installed -and $installed.PSObject.Properties['EnableMcp'] -and $installed.EnableMcp)
+if ($mcpEnabled) { $serviceList += 'obs-mcp-grafana' }
+foreach ($id in $serviceList) {
     $s = Get-Service -Name $id -ErrorAction SilentlyContinue
     if (-not $s) { Fail "$id - service not found" }
     elseif ($s.Status -ne 'Running') { Fail "$id - status $($s.Status)" }
@@ -86,6 +117,53 @@ foreach ($k in $ready.Keys) {
     if ($k -eq 'Loki' -and $body -match 'Pattern Ingester') {
         Write-Warn "Loki: pattern ingester not ready yet ($($body.Trim())) - log patterns temporarily unavailable"
     } else { Fail "$k not responding ($($ready[$k]))" }
+}
+if ($httpsUrl) {
+    # Through Caddy with certificate verification (Windows certificate store - the local CA root is imported by the installer)
+    try {
+        $r = Invoke-WebRequest -Uri "$httpsUrl/api/health" -UseBasicParsing -TimeoutSec 10
+        Write-Ok "HTTPS (Caddy): $httpsUrl - HTTP $($r.StatusCode), certificate trusted"
+    } catch {
+        Fail "HTTPS (Caddy): $httpsUrl/api/health - $($_.Exception.Message)"
+    }
+}
+if ($mcpEnabled) {
+    # MCP (streamable HTTP, JSON-RPC): locally and through Caddy; the response is JSON or an event stream (data: lines)
+    $mcpToken = $null
+    try { $mcpToken = [IO.File]::ReadAllText((Join-Path $Root 'secrets\grafana-mcp-token.txt'), [Text.Encoding]::UTF8).Trim() } catch { }
+    $mcpTargets = @('http://127.0.0.1:3001/mcp')
+    if ($httpsUrl) { $mcpTargets += "$httpsUrl/mcp" }
+    if (-not $mcpToken) { Write-Warn 'MCP: token secrets\grafana-mcp-token.txt not readable (run as administrator) - MCP not checked' }
+    foreach ($mcpUri in $mcpTargets) {
+        if (-not $mcpToken) { break }
+        try {
+            $init = Invoke-McpRequest -Uri $mcpUri -Token $mcpToken -Method 'initialize' -Params @{
+                protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'obs-smoke-test'; version = '1' } }
+            $sid = $init.SessionId
+            $null = Invoke-McpRequest -Uri $mcpUri -Token $mcpToken -SessionId $sid -Method 'notifications/initialized' -Notification
+            $tools = @((Invoke-McpRequest -Uri $mcpUri -Token $mcpToken -SessionId $sid -Method 'tools/list' -Id 2).Result.tools | ForEach-Object { $_.name })
+            $writeTools = @($tools | Where-Object { $_ -match '^(create|update|delete|patch)_' })
+            $hasSql = $tools -contains 'query_sql'
+            $up = Invoke-McpRequest -Uri $mcpUri -Token $mcpToken -SessionId $sid -Method 'tools/call' -Id 3 -Params @{
+                name = 'query_prometheus'; arguments = @{ datasourceUid = 'prometheus'; expr = 'up'; startTime = 'now'; endTime = 'now'; queryType = 'instant' } }
+            if ($up.Result.isError) { throw "query_prometheus: $(@($up.Result.content | ForEach-Object { $_.text }) -join ' ')" }
+            Write-Ok "MCP: $mcpUri - $($tools.Count) tools, PromQL query OK"
+            if ($writeTools) { Fail "MCP: write tools available ($($writeTools -join ', ')) - expected --disable-write" }
+            if ($hasSql -ne [bool]$installed.McpSql) { Fail "MCP: SQL tools $(if ($hasSql) { 'available' } else { 'missing' }) - expected -McpSql $([bool]$installed.McpSql)" }
+        } catch {
+            Fail "MCP: $mcpUri - $($_.Exception.Message)"
+        }
+    }
+    # without a token: rejected (--require-user-credentials)
+    try {
+        $null = Invoke-McpRequest -Uri 'http://127.0.0.1:3001/mcp' -Token '' -Method 'initialize' -Params @{
+            protocolVersion = '2025-06-18'; capabilities = @{}; clientInfo = @{ name = 'obs-smoke-test'; version = '1' } }
+        $null = Invoke-McpRequest -Uri 'http://127.0.0.1:3001/mcp' -Token '' -Method 'tools/list' -Id 2
+        Fail 'MCP: request without a token accepted - expected 401 (--require-user-credentials)'
+    } catch {
+        if ("$($_.Exception.Message)" -match '401') { Write-Ok 'MCP: request without a token rejected (401)' }
+        else { Fail "MCP: request without a token - unexpected error: $($_.Exception.Message)" }
+    }
 }
 
 # ---------------------------------------------------------------------
@@ -265,10 +343,11 @@ if ($settings -and $settings.WebconSqlReaderLogin) {
 # Remote mode: data from agents on WEBCON / SQL hosts (Install-ObservabilityAgent.ps1 from the agent-bundle package)
 if ($settings -and ($settings.WebconHost -or $settings.SqlHost)) {
     Write-Step 'Remote agents'
+    $agentHostsUp = $true
     foreach ($h in (@($settings.SqlHost, $settings.WebconHost) | Where-Object { $_ } | Select-Object -Unique)) {
         $short = $h.Split('.')[0]
         if ((Get-PromCount "windows_os_info{instance=~`"(?i)$short([.].*)?`"}").Count) { Write-Ok "$h - host metrics (windows_exporter)" }
-        else { Fail "$h - no host metrics: agent not installed or no connectivity (scripts in $Root\agent-bundle)" }
+        else { $agentHostsUp = $false; Fail "$h - no host metrics: agent not installed or no connectivity (scripts in $Root\agent-bundle)" }
     }
     if ($settings.SqlHost -and -not $mssql.Count) { Fail "$($settings.SqlHost) - no mssql metrics (agent Sql role)" }
     if ($settings.WebconHost) {
@@ -280,6 +359,9 @@ if ($settings -and ($settings.WebconHost -or $settings.SqlHost)) {
         $r = Invoke-RestMethod "http://127.0.0.1:3100/loki/api/v1/query?query=$agentQuery" -TimeoutSec 10
         $agentHosts = @($r.data.result | ForEach-Object { $_.metric.host_name })
         if ($agentHosts.Count) { Write-Ok "Agent test log (OTLP through the agent) from: $($agentHosts -join ', ')" }
+        # The test log is a one-off signal sent when an agent is installed; after 7 days its absence is
+        # expected, so it is only an error while host metrics are missing as well.
+        elseif ($agentHostsUp) { Write-Info 'No agent test log in the last 7 days (sent once at agent installation) - agent metrics are fresh, OK' }
         else { Fail 'No agent test log (service_name="obs-agent-test") in the last 7 days' }
     } catch { Fail "Loki: agent test log query - $($_.Exception.Message)" }
 }

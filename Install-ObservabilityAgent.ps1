@@ -92,8 +92,7 @@ if ($blocked) {
 Write-Step 'Stopping the agent (upgrade)'
 $svc = Get-Service -Name $ServiceId -ErrorAction SilentlyContinue
 if ($svc -and $svc.Status -ne 'Stopped') {
-    Stop-Service -Name $ServiceId -Force
-    $null = $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
+    Stop-StackService -Name $ServiceId
     Write-Ok "Stopped $ServiceId"
 } else { Write-Ok 'No running agent.' }
 

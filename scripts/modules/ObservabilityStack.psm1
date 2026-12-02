@@ -149,7 +149,8 @@ function Get-ExpectedSha256 {
         $t = $line.Trim()
         if (-not $t) { continue }
         $parts = $t -split '\s+'
-        if ($parts.Count -eq 1 -and $parts[0] -match '^[0-9a-fA-F]{64}$') { return $parts[0].ToLowerInvariant() }
+        # SHA256 (64 hex) or SHA512 (128 hex - e.g. Caddy); Install-StackComponent picks the algorithm by length
+        if ($parts.Count -eq 1 -and $parts[0] -match '^([0-9a-fA-F]{64}|[0-9a-fA-F]{128})$') { return $parts[0].ToLowerInvariant() }
         if ($parts.Count -ge 2) {
             $name = $parts[-1].TrimStart('*')
             if ($name -eq $FileName) { return $parts[0].ToLowerInvariant() }
@@ -205,12 +206,14 @@ function Install-StackComponent {
         $expected = Get-ExpectedSha256 -ChecksumUrl $checksumUrl -FileName $fileName -TempDir $Layout.Downloads
     }
     if ($expected) {
-        $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        $algorithm = 'SHA256'
+        if ($expected.Length -eq 128) { $algorithm = 'SHA512' }
+        $actual = (Get-FileHash -LiteralPath $archive -Algorithm $algorithm).Hash.ToLowerInvariant()
         if ($actual -ne $expected) {
             if (-not $ArchivePath) { Remove-Item -LiteralPath $archive -Force }
-            throw "SHA256 mismatch for $fileName (expected $expected, got $actual)."
+            throw "$algorithm mismatch for $fileName (expected $expected, got $actual)."
         }
-        Write-Ok "SHA256 of $fileName verified."
+        Write-Ok "$algorithm of $fileName verified."
     }
 
     $staging = Join-Path $Layout.Downloads ("extract-$Name-" + [Guid]::NewGuid().ToString('N'))
@@ -368,6 +371,39 @@ function ConvertFrom-SecureStringPlain {
 # ---------------------------------------------------------------------
 # Windows services (WinSW 2.x)
 # ---------------------------------------------------------------------
+function Stop-StackService {
+    # Stops a service and waits for the Stopped state; retries a failed stop.
+    # WinSW 2.12 occasionally reports "Failed to stop service" (Win32Exception 6, "The handle is invalid", in
+    # ProcessHelper.GetChildren) although the process has exited; SCM then treats it as a crash and the recovery action
+    # restarts the service after ~10 s. The retry waits for that restart and stops the service again.
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [int]$Attempts = 3,
+        [int]$TimeoutSeconds = 60,
+        [int]$RetryDelaySeconds = 12
+    )
+    $svc = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    if (-not $svc) { return }
+    for ($i = 1; $i -le $Attempts; $i++) {
+        $svc.Refresh()
+        if ($svc.Status -eq 'Stopped') { return }
+        $err = $null
+        try {
+            Stop-Service -Name $Name -Force -ErrorAction Stop
+            $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds($TimeoutSeconds))
+            return
+        } catch { $err = $_.Exception.Message }
+        $svc.Refresh()
+        if ($svc.Status -eq 'Stopped') { return }
+        if ($i -lt $Attempts) {
+            Write-Warn "Stopping $Name failed (attempt $i of $Attempts): $err - retrying in $RetryDelaySeconds s"
+            Start-Sleep -Seconds $RetryDelaySeconds
+        }
+    }
+    $svc.Refresh()
+    if ($svc.Status -ne 'Stopped') { throw "Service $Name did not stop after $Attempts attempts (status: $($svc.Status)). Last error: $err" }
+}
+
 function Install-WinSWService {
     param(
         [Parameter(Mandatory)][string]$Id,
@@ -902,6 +938,54 @@ function New-BlackboxConfig {
     }
 }
 
+# ---------------------------------------------------------------------
+# HTTPS reverse proxy (Caddy) - design: docs/projekt/projekt-https-i-mcp.md
+# ---------------------------------------------------------------------
+function Select-HttpsPort {
+    <#
+        HTTPS port for Caddy: $Port > 0 = that port (a collision is reported by the port check);
+        0 = the first free one of 443, 8443, 9443, 10443, ... (IIS of the WEBCON Portal usually holds 443).
+        $Reserved = ports of the other stack components.
+    #>
+    param([int]$Port, [int[]]$Reserved = @())
+    if ($Port -gt 0) { return $Port }
+    $candidates = @(443) + @(8..65 | ForEach-Object { $_ * 1000 + 443 })
+    foreach ($p in $candidates) {
+        if ($Reserved -contains $p) { continue }
+        if (-not (Test-TcpPortInUse -Port $p)) { return $p }
+    }
+    throw 'No free HTTPS port found (443, 8443, 9443, ...) - specify -HttpsPort.'
+}
+
+function Get-HttpsDefaultHostName {
+    <# Names in the Caddy certificate by default: FQDN, short name, IPv4 addresses of this machine. #>
+    $names = @()
+    try { $names += [Net.Dns]::GetHostEntry('').HostName.ToLowerInvariant() } catch { }
+    $names += $env:COMPUTERNAME.ToLowerInvariant()
+    $names += @(Get-HostIPv4Address)
+    return ,([string[]]@($names | Where-Object { $_ } | Select-Object -Unique))
+}
+
+function Import-CaddyRootCertificate {
+    <#
+        Root certificate of the Caddy local CA (storage\pki\authorities\local\root.crt): waits until Caddy creates it,
+        copies it to $ExportPath (to distribute to client machines) and adds it to LocalMachine\Root (Caddy running as
+        SYSTEM cannot). Returns the certificate or $null when the file did not appear.
+    #>
+    param([Parameter(Mandatory)][string]$StorageDir, [Parameter(Mandatory)][string]$ExportPath, [int]$TimeoutSec = 60)
+    $root = Join-Path $StorageDir 'pki\authorities\local\root.crt'
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while (-not (Test-Path -LiteralPath $root) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+    if (-not (Test-Path -LiteralPath $root)) { return $null }
+    New-Directory (Split-Path -Parent $ExportPath)
+    Copy-Item -LiteralPath $root -Destination $ExportPath -Force
+    $cert = New-Object Security.Cryptography.X509Certificates.X509Certificate2 -ArgumentList $ExportPath
+    if (-not (Test-Path -LiteralPath "Cert:\LocalMachine\Root\$($cert.Thumbprint)")) {
+        $null = Import-Certificate -FilePath $ExportPath -CertStoreLocation 'Cert:\LocalMachine\Root'
+    }
+    return $cert
+}
+
 # windows_exporter collectors as an Alloy list; "iis" only when IIS is installed (otherwise success=0 on every scrape)
 function Get-HostIPv4Address {
     # IPv4 addresses of a host (DNS) or of this machine (no -ComputerName), without loopback / APIPA.
@@ -1340,6 +1424,53 @@ function Remove-GrafanaEmptyFolder {
             }
         }
         if ($removed) { Write-Ok "Removed the empty legacy Grafana folder '$($f.title)'" }
+    }
+}
+
+function Set-GrafanaServiceAccountToken {
+    <#
+    .SYNOPSIS
+    Ensures a Grafana service account with the given role and a working token in a secret file (MCP server, -EnableMcp).
+    The account is created if missing and its role is reset to -Role; a new token is created only when the file is
+    missing or its token is rejected. Returns 'created' / 'kept', $null on error (warning, the installation continues).
+    Design: docs/projekt/projekt-https-i-mcp.md
+    #>
+    param(
+        [Parameter(Mandatory)][string]$PasswordFile,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][ValidateSet('Viewer', 'Editor', 'Admin')][string]$Role,
+        [Parameter(Mandatory)][string]$TokenFile,
+        [string]$BaseUrl = 'http://127.0.0.1:3000'
+    )
+    try {
+        $adminPwd = [IO.File]::ReadAllText($PasswordFile, [Text.Encoding]::UTF8)
+        $headers = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("admin:$adminPwd")) }
+        $found = Invoke-RestMethod -Uri "$BaseUrl/api/serviceaccounts/search?query=$([Uri]::EscapeDataString($Name))" -Headers $headers -TimeoutSec 20
+        $sa = @($found.serviceAccounts | Where-Object { $_.name -eq $Name }) | Select-Object -First 1
+        if (-not $sa) {
+            $body = @{ name = $Name; role = $Role; isDisabled = $false } | ConvertTo-Json
+            $sa = Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/serviceaccounts" -Headers $headers -Body $body -ContentType 'application/json' -TimeoutSec 20
+        } elseif ($sa.role -ne $Role -or $sa.isDisabled) {
+            $body = @{ role = $Role; isDisabled = $false } | ConvertTo-Json
+            $null = Invoke-RestMethod -Method Patch -Uri "$BaseUrl/api/serviceaccounts/$($sa.id)" -Headers $headers -Body $body -ContentType 'application/json' -TimeoutSec 20
+            Write-Info "Grafana service account $Name - role reset to $Role"
+        }
+        if (Test-Path -LiteralPath $TokenFile) {
+            $token = [IO.File]::ReadAllText($TokenFile, [Text.Encoding]::UTF8).Trim()
+            try {
+                $null = Invoke-RestMethod -Uri "$BaseUrl/api/search?limit=1" -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 20
+                return 'kept'
+            } catch {
+                Write-Info "The token in $TokenFile is rejected by Grafana - creating a new one."
+            }
+        }
+        $body = @{ name = "installer-$((Get-Date).ToString('yyyyMMdd-HHmmss'))" } | ConvertTo-Json
+        $t = Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/serviceaccounts/$($sa.id)/tokens" -Headers $headers -Body $body -ContentType 'application/json' -TimeoutSec 20
+        Set-SecretFile -Path $TokenFile -Content $t.key
+        return 'created'
+    } catch {
+        Write-Warn "Grafana service account $Name not configured: $($_.Exception.Message)"
+        return $null
     }
 }
 

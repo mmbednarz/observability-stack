@@ -48,6 +48,22 @@
         ChecksumUrl = 'https://dl.grafana.com/oss/release/grafana-{0}.windows-amd64.zip.sha256'
     }
 
+    # HTTPS reverse proxy for Grafana (-EnableHttps) - certificates from the Caddy local CA, own PEM files or ACME
+    Caddy = @{
+        Version     = '2.11.9'
+        Url         = 'https://github.com/caddyserver/caddy/releases/download/v{0}/caddy_{0}_windows_amd64.zip'
+        Exe         = 'caddy.exe'
+        ChecksumUrl = 'https://github.com/caddyserver/caddy/releases/download/v{0}/caddy_{0}_checksums.txt'
+    }
+
+    # MCP server for Grafana (-EnableMcp) - AI clients query Grafana read-only; behind Caddy at /mcp
+    McpGrafana = @{
+        Version     = '2.4.0'
+        Url         = 'https://github.com/grafana/mcp-grafana/releases/download/v{0}/mcp-grafana_Windows_x86_64.zip'
+        Exe         = 'mcp-grafana.exe'
+        ChecksumUrl = 'https://github.com/grafana/mcp-grafana/releases/download/v{0}/mcp-grafana_{0}_checksums.txt'
+    }
+
     # Community dashboards downloaded from grafana.com during installation (download error = warning, installation continues).
     CommunityDashboards = @(
         @{ Id = 19924; File = 'aspnetcore.json';          Folder = 'dotnet' }

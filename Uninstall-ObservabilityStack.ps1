@@ -25,18 +25,31 @@ $Layout = Get-StackLayout -Root $Root
 if ($RemoveFiles) { Assert-SafeRemoveRoot -Layout $Layout -Force:$Force }
 
 Write-Step 'Removing services'
-foreach ($id in 'obs-grafana', 'obs-alloy', 'obs-tempo', 'obs-loki', 'obs-prometheus') {
+foreach ($id in 'obs-caddy', 'obs-mcp-grafana', 'obs-grafana', 'obs-alloy', 'obs-tempo', 'obs-loki', 'obs-prometheus') {
     if ($PSCmdlet.ShouldProcess($id, 'Uninstall service')) {
         Uninstall-WinSWService -Id $id -ServicesRoot $Layout.Services
     }
 }
 
 Write-Step 'Firewall rules'
-foreach ($name in 'Observability - Grafana', 'Observability - OTLP', 'Observability - Agenci') {
+foreach ($name in 'Observability - Grafana', 'Observability - OTLP', 'Observability - HTTPS', 'Observability - Agenci') {
     $rule = Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue
     if ($rule -and $PSCmdlet.ShouldProcess($name, 'Remove firewall rule')) {
         $rule | Remove-NetFirewallRule
         Write-Ok "Removed rule $name"
+    }
+}
+
+if ($RemoveFiles) {
+    # The Caddy local CA (private key in data\caddy) is removed with the files - stop trusting its root certificate on this machine
+    $caddyRoot = Join-Path $Layout.Config 'caddy\caddy-root-ca.crt'
+    if (Test-Path -LiteralPath $caddyRoot) {
+        $thumb = (New-Object Security.Cryptography.X509Certificates.X509Certificate2 -ArgumentList $caddyRoot).Thumbprint
+        $stored = Get-Item -LiteralPath "Cert:\LocalMachine\Root\$thumb" -ErrorAction SilentlyContinue
+        if ($stored -and $PSCmdlet.ShouldProcess($stored.Subject, 'Remove trusted root certificate')) {
+            $stored | Remove-Item
+            Write-Ok "Removed the Caddy root certificate from LocalMachine\Root ($($stored.Subject))"
+        }
     }
 }
 

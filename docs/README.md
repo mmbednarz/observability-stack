@@ -15,6 +15,7 @@ Online: <https://mmbednarz.github.io/observability-stack/> (one copy per release
 | upgrade the stack or change parameters | [Upgrade](installation/05-upgrade.md) |
 | remove the stack | [Uninstall](installation/06-uninstall.md) |
 | something does not work | [Troubleshooting](installation/07-troubleshooting.md) |
+| open Grafana over HTTPS or connect an AI client (MCP) | [HTTPS and AI clients](installation/09-https-and-ai-clients.md) |
 | start using the dashboards | [Grafana in 10 minutes](user-guide/01-grafana-in-10-minutes.md), then [Scenarios](user-guide/08-scenarios.md) |
 | understand an alert | [Alerts](user-guide/07-alerts.md) |
 
@@ -30,6 +31,7 @@ For the administrator / consultant installing the stack.
 6. [Uninstall](installation/06-uninstall.md)
 7. [Troubleshooting](installation/07-troubleshooting.md)
 8. [Installer parameters](installation/08-installer-parameters.md)
+9. [HTTPS and AI clients (MCP)](installation/09-https-and-ai-clients.md)
 
 ## User guide
 

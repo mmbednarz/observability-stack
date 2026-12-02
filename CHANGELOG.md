@@ -2,6 +2,20 @@
 
 Format: one section per version – **Changes** and **Requires action** (manual steps when upgrading from the previous version). Numbering follows [SemVer](https://semver.org/): major = a change that requires manual migration, minor = new features, patch = fixes.
 
+## [0.13.0] – 2026-12-02
+
+### Changes
+
+- **HTTPS access to Grafana** (`-EnableHttps`, optional): Caddy reverse proxy as the `obs-caddy` service, Grafana stays on `127.0.0.1:3000`. Certificates without manual handling: Caddy local CA (default; the root certificate `config\caddy\caddy-root-ca.crt` is trusted on the stack machine and must be distributed to client machines), own PEM files (`-HttpsMode certificate`) or Let's Encrypt for public names (`-HttpsMode acme`). Port: 443 or the first free one of 8443, 9443, … (`-HttpsPort`), firewall rule `Observability - HTTPS`. Grafana `root_url` = the HTTPS address (links in alerts). All settings are kept between runs; `-EnableHttps:$false` removes the service and the rule (the local CA is kept).
+- **MCP server for Grafana** (`-EnableMcp`, optional): AI clients (e.g. Claude Code) query metrics, logs, traces, dashboards and alerts read-only through `mcp-grafana` (service `obs-mcp-grafana`, `127.0.0.1:3001`); with `-EnableHttps` remotely at `<HTTPS address>/mcp`. Each client authenticates with the token of a Grafana service account with the Viewer role (`X-Grafana-Service-Account-Token` header); the installer creates the account `mcp-reader` with a token in `secrets\grafana-mcp-token.txt`. SQL tools for SQL data sources only with `-McpSql`. The smoke test checks the MCP server locally and through HTTPS. Client setup (trusting the root certificate, tokens, Claude Code / Desktop): new documentation page *HTTPS and AI clients (MCP)*.
+
+- **Installer**: a failed service stop is retried (up to 3 attempts, waiting for the automatic restart by the service recovery action). WinSW 2.12 occasionally reports a failed stop although the process exited, which aborted an upgrade. Applies to the stack and agent installers.
+- **Smoke test**: a missing agent test log (sent once at agent installation) is no longer an error while the agent metrics are fresh.
+
+### Requires action
+
+- None – HTTPS and the MCP server are disabled by default. When enabling it on a machine where Grafana was available remotely with `-GrafanaListenAll`, consider `-GrafanaListenAll:$false` (plain HTTP on port 3000 stays open otherwise).
+
 ## [0.12.1] – 2026-11-27
 
 ### Changes

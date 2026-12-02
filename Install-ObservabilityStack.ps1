@@ -72,6 +72,43 @@
     Requires SQL metrics and column-level permissions for the exporter login (sql\grant-webcon-db-metrics.sql); missing permissions
     = warning, the installation continues. Omitted = previous value.
 
+.PARAMETER EnableHttps
+    HTTPS access to Grafana through the Caddy reverse proxy (service obs-caddy); Grafana itself stays on 127.0.0.1:3000.
+    Certificates are issued and renewed automatically (-HttpsMode). Omitted = previous value; disable with -EnableHttps:$false.
+
+.PARAMETER HttpsPort
+    HTTPS port. 0 (default) = the first free one of 443, 8443, 9443, ... (IIS of the WEBCON Portal usually holds 443).
+    The selected port is kept for the next runs.
+
+.PARAMETER HttpsMode
+    Source of the HTTPS certificate: internal (default) = Caddy local CA - client machines must trust its root certificate
+    (config\caddy\caddy-root-ca.crt); certificate = own PEM files (-HttpsCertificateFile / -HttpsKeyFile, e.g. from the
+    company CA); acme = public certificate (Let's Encrypt) - only for a name resolvable and reachable from the internet (ports 80 and 443).
+
+.PARAMETER HttpsHostNames
+    Names (and IP addresses) in the certificate; the first one is the Grafana address (root_url). Default: FQDN, short
+    name and IPv4 addresses of this machine. Required for -HttpsMode acme (public names only).
+
+.PARAMETER HttpsCertificateFile
+    -HttpsMode certificate: certificate in PEM format (with the intermediate certificates). Copied to the secrets directory.
+
+.PARAMETER HttpsKeyFile
+    -HttpsMode certificate: private key in PEM format (unencrypted). Copied to the secrets directory.
+
+.PARAMETER AcmeEmail
+    -HttpsMode acme: e-mail address for the ACME account (certificate expiry notices).
+
+.PARAMETER EnableMcp
+    MCP server for Grafana (service obs-mcp-grafana on 127.0.0.1:3001): AI clients (e.g. Claude Code) query metrics, logs,
+    traces, dashboards and alerts read-only. Every client sends its own Grafana service account token (role Viewer) in the
+    X-Grafana-Service-Account-Token header. With -EnableHttps available remotely at <HTTPS address>/mcp, otherwise only
+    locally. The installer creates the service account mcp-reader (Viewer) with a token in secrets\grafana-mcp-token.txt.
+    Omitted = previous value; disable with -EnableMcp:$false.
+
+.PARAMETER McpSql
+    -EnableMcp: also SQL tools (list databases / tables, query_sql) for SQL data sources such as WEBCON SQL. The queries
+    run with the data source login - use only with a read-only login. Omitted = previous value; disable with -McpSql:$false.
+
 .PARAMETER AllowDowngrade
     Allows installing a version older than the installed one (configuration and alert rules of the newer version may not match
     the older one). Without this switch, a downgrade stops the installation.
@@ -145,6 +182,16 @@ param(
     [string]$CentralAddress,
     [string[]]$AgentAddress,
 
+    [switch]$EnableHttps,
+    [ValidateRange(0, 65535)][int]$HttpsPort = 0,
+    [ValidateSet('internal', 'certificate', 'acme')][string]$HttpsMode = 'internal',
+    [string[]]$HttpsHostNames,
+    [string]$HttpsCertificateFile,
+    [string]$HttpsKeyFile,
+    [string]$AcmeEmail,
+    [switch]$EnableMcp,
+    [switch]$McpSql,
+
     [switch]$GrafanaListenAll,
     [switch]$OtlpListenAll,
     [switch]$SkipCommunityDashboards,
@@ -174,6 +221,11 @@ $ServiceIds = [ordered]@{
     Alloy      = 'obs-alloy'
     Grafana    = 'obs-grafana'
 }
+# Optional (-EnableHttps) - outside $ServiceIds: removed when HTTPS is disabled
+$CaddyId = 'obs-caddy'
+# Optional (-EnableMcp) - MCP server for Grafana
+$McpId = 'obs-mcp-grafana'
+$McpPort = 3001
 $Ports = [ordered]@{
     4317 = 'Alloy OTLP gRPC'; 4318 = 'Alloy OTLP HTTP'; 12345 = 'Alloy UI'
     9090 = 'Prometheus'; 3100 = 'Loki HTTP'; 9096 = 'Loki gRPC'
@@ -181,6 +233,8 @@ $Ports = [ordered]@{
     3000 = 'Grafana'
 }
 $ReceivePort = 9999
+# $Ports has int keys - $Ports[<int>] is a positional index, not a key lookup
+function Get-PortName([int]$Port) { return ($Ports.GetEnumerator() | Where-Object { $_.Key -eq $Port } | Select-Object -First 1).Value }
 $ProcessInclude = '(?i)^(w3wp|sqlservr|dotnet|webcon.*|alloy.*|prometheus|loki.*|tempo|grafana)$'
 
 Write-Host ''
@@ -266,7 +320,8 @@ if ($WebconHost -or $SqlHost) {
 $RememberedParameters = @(
     'GrafanaListenAll', 'OtlpListenAll', 'RetentionMetricsDays', 'RetentionTracesDays', 'RetentionLogsDays',
     'SqlSpanThresholdSeconds', 'AlloyMemoryLimit', 'EnvironmentName', 'ServiceLogPath',
-    'WebconPortalServiceName', 'WebconServiceServiceName', 'SkipCommunityDashboards'
+    'WebconPortalServiceName', 'WebconServiceServiceName', 'SkipCommunityDashboards',
+    'EnableHttps', 'HttpsPort', 'HttpsMode', 'AcmeEmail', 'EnableMcp', 'McpSql'
 )
 if ($previous) {
     $legacy = $null
@@ -295,6 +350,10 @@ if ($previous) {
         }
     }
     if ($kept) { Write-Info "Kept from the previous installation: $($kept -join ', ')" }
+    # string[] - outside the loop above (comparison of arrays)
+    if (-not $PSBoundParameters.ContainsKey('HttpsHostNames') -and $previous.PSObject.Properties['HttpsHostNames'] -and $previous.HttpsHostNames) {
+        $HttpsHostNames = @($previous.HttpsHostNames)
+    }
 }
 
 # ---------------------------------------------------------------------
@@ -314,6 +373,7 @@ $TempoMigrate = ($TempoFrom -match '^2\.') -and ($Versions.Tempo.Version -notmat
 if ($TempoMigrate) { Write-Info "Tempo $TempoFrom -> $($Versions.Tempo.Version): live-store replaces the ingester; there is no way back to Tempo 2.x." }
 $stopOrder = @($ServiceIds.Values)
 [array]::Reverse($stopOrder)
+$stopOrder = @($CaddyId, $McpId) + $stopOrder   # the proxy and the MCP server before Grafana
 foreach ($id in $stopOrder) {
     $svc = Get-Service -Name $id -ErrorAction SilentlyContinue
     if ($svc -and $svc.Status -ne 'Stopped') {
@@ -322,16 +382,70 @@ foreach ($id in $stopOrder) {
             $flushWarn = Invoke-TempoFlush -DataDir $Layout.Data
             if ($flushWarn) { Write-Warn $flushWarn } else { Write-Ok 'Tempo 2.x: WAL written to storage (/flush)' }
         }
-        Stop-Service -Name $id -Force
-        $null = $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(60))
+        Stop-StackService -Name $id
         Write-Ok "Stopped $id"
     }
+}
+
+# ---------------------------------------------------------------------
+# HTTPS reverse proxy (docs/projekt/projekt-https-i-mcp.md) - after the stack services are stopped (own port free)
+Write-Step 'HTTPS (Caddy reverse proxy)'
+$HttpsUrl = ''
+$HttpsCertSecret = Join-Path $Layout.Secrets 'https-cert.pem'
+$HttpsKeySecret  = Join-Path $Layout.Secrets 'https-key.pem'
+if ($EnableHttps) {
+    if ($HttpsMode -eq 'acme') {
+        if (-not $HttpsHostNames) { throw '-HttpsMode acme: specify -HttpsHostNames (public name resolvable and reachable from the internet).' }
+        if (-not $AcmeEmail) { throw '-HttpsMode acme: specify -AcmeEmail.' }
+        if ($AcmeEmail -notmatch '^[^@\s"]+@[^@\s"]+$') { throw "-AcmeEmail: invalid address '$AcmeEmail'." }
+    }
+    if ($HttpsMode -eq 'certificate') {
+        if ([bool]$HttpsCertificateFile -ne [bool]$HttpsKeyFile) { throw '-HttpsMode certificate: specify both -HttpsCertificateFile and -HttpsKeyFile.' }
+        foreach ($f in @($HttpsCertificateFile, $HttpsKeyFile) | Where-Object { $_ }) {
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "File not found: $f" }
+        }
+        if (-not $HttpsCertificateFile -and -not ((Test-Path -LiteralPath $HttpsCertSecret) -and (Test-Path -LiteralPath $HttpsKeySecret))) {
+            throw '-HttpsMode certificate: specify -HttpsCertificateFile and -HttpsKeyFile (PEM).'
+        }
+    }
+    if (-not $HttpsHostNames) { $HttpsHostNames = Get-HttpsDefaultHostName }
+    $HttpsHostNames = @($HttpsHostNames | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ } | Select-Object -Unique)
+    foreach ($n in $HttpsHostNames) {
+        if ($n -notmatch '^[a-z0-9]([a-z0-9.\-]*[a-z0-9])?$') { throw "-HttpsHostNames: invalid name '$n'." }
+    }
+    $reserved = @($Ports.Keys | ForEach-Object { [int]$_ })
+    $HttpsPort = Select-HttpsPort -Port $HttpsPort -Reserved $reserved
+    if ($reserved -contains $HttpsPort) { throw "-HttpsPort $HttpsPort is used by another stack component ($(Get-PortName $HttpsPort))." }
+    $Ports.Add($HttpsPort, 'Caddy HTTPS (-HttpsPort; 0 = first free port)')
+    if ($HttpsMode -eq 'acme' -and $HttpsPort -ne 80) { $Ports.Add(80, 'Caddy HTTP (ACME challenge, redirect to HTTPS)') }
+    $HttpsUrl = "https://$($HttpsHostNames[0])"
+    if ($HttpsPort -ne 443) { $HttpsUrl += ":$HttpsPort" }
+    Write-Ok "Grafana: $HttpsUrl (certificate: $HttpsMode; names: $($HttpsHostNames -join ', '))"
+    if ($GrafanaListenAll) {
+        Write-Warn '-GrafanaListenAll: Grafana is also available over plain HTTP (port 3000) - disable it with -GrafanaListenAll:$false.'
+    }
+} else {
+    Write-Info 'Disabled (-EnableHttps enables HTTPS access to Grafana).'
+}
+
+Write-Step 'MCP server for Grafana'
+$McpUrl = ''
+if ($EnableMcp) {
+    $Ports.Add($McpPort, 'MCP server for Grafana')
+    $McpUrl = "http://127.0.0.1:$McpPort/mcp"
+    if ($EnableHttps) { $McpUrl = "$HttpsUrl/mcp" } else { Write-Warn 'Without -EnableHttps the MCP server is available only on this machine.' }
+    $sqlInfo = ''
+    if ($McpSql) { $sqlInfo = ' + SQL tools (-McpSql)' }
+    Write-Ok "MCP: $McpUrl (read-only$sqlInfo)"
+} else {
+    if ($McpSql) { Write-Warn '-McpSql has no effect without -EnableMcp.' }
+    Write-Info 'Disabled (-EnableMcp enables the MCP server for AI clients).'
 }
 
 Write-Step 'Checking free ports'
 $busy = @()
 foreach ($p in $Ports.Keys) {
-    if (Test-TcpPortInUse -Port $p) { $busy += "$p ($($Ports[$p])) in use by $(Get-PortOwner -Port $p)" }
+    if (Test-TcpPortInUse -Port $p) { $busy += "$p ($(Get-PortName $p)) in use by $(Get-PortOwner -Port $p)" }
 }
 if ($busy) { throw ("Ports in use:`n  " + ($busy -join "`n  ") + "`nFree the ports (e.g. a local Jaeger/Seq) and run again.") }
 Write-Ok 'All ports are free.'
@@ -545,7 +659,10 @@ if (-not $WebconDbMetrics) {
 # ---------------------------------------------------------------------
 Write-Step 'Downloading and installing binaries'
 $Exe = @{}
-foreach ($name in 'WinSW', 'Prometheus', 'Loki', 'Tempo', 'Alloy', 'Grafana') {
+$components = @('WinSW', 'Prometheus', 'Loki', 'Tempo', 'Alloy', 'Grafana')
+if ($EnableHttps) { $components += 'Caddy' }
+if ($EnableMcp)   { $components += 'McpGrafana' }
+foreach ($name in $components) {
     $Exe[$name] = Install-StackComponent -Name $name -Definition $Versions[$name] -Layout $Layout -Force:$ForceDownload
 }
 
@@ -564,6 +681,11 @@ $mssqlConnFile = Join-Path $Layout.Secrets 'mssql.conn'
 if ($EnableMssql -and -not $ReuseMssql) {
     Set-SecretFile -Path $mssqlConnFile -Content $MssqlConnString
     Write-Ok 'Saved the SQL exporter connection string.'
+}
+if ($EnableHttps -and $HttpsMode -eq 'certificate' -and $HttpsCertificateFile) {
+    Set-SecretFile -Path $HttpsCertSecret -Content ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $HttpsCertificateFile).ProviderPath))
+    Set-SecretFile -Path $HttpsKeySecret -Content ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $HttpsKeyFile).ProviderPath))
+    Write-Ok 'Saved the HTTPS certificate and private key (PEM).'
 }
 if ($EnableWebconSql -and $saveReaderPwd) {
     Set-SecretFile -Path $readerPwdFile -Content $WebconSqlReaderPlain
@@ -622,7 +744,25 @@ $vars = @{
     DATA_DIR           = $Layout.Data
     LOGS_DIR           = $Layout.Logs
     WEBCON_SELF_HOSTS  = $env:COMPUTERNAME
+    # HTTPS (Caddy): Grafana default root_url when disabled
+    GRAFANA_ROOT_URL      = '%(protocol)s://%(domain)s:%(http_port)s/'
+    GRAFANA_COOKIE_SECURE = 'false'
+    CADDY_DATA_FWD        = ConvertTo-ForwardSlash (Join-Path $Layout.Data 'caddy')
+    HTTPS_SITES           = ''
+    ACME_EMAIL            = [string]$AcmeEmail
+    HTTPS_CERT_FWD        = ConvertTo-ForwardSlash $HttpsCertSecret
+    HTTPS_KEY_FWD         = ConvertTo-ForwardSlash $HttpsKeySecret
+    MCP_PORT              = $McpPort
 }
+if ($EnableHttps) {
+    $vars.GRAFANA_ROOT_URL = "$HttpsUrl/"
+    if (-not $GrafanaListenAll) { $vars.GRAFANA_COOKIE_SECURE = 'true' }
+    $vars.HTTPS_SITES = ($HttpsHostNames | ForEach-Object { "${_}:$HttpsPort" }) -join ', '
+}
+if ($HttpsMode -ne 'internal')    { $removeHttpsBlocks = @('HTTPS_INTERNAL') } else { $removeHttpsBlocks = @() }
+if ($HttpsMode -ne 'certificate') { $removeHttpsBlocks += 'HTTPS_CERTIFICATE' }
+if ($HttpsMode -ne 'acme')        { $removeHttpsBlocks += 'HTTPS_ACME' } else { $removeHttpsBlocks += 'HTTPS_NOREDIRECT' }
+if (-not $EnableMcp)              { $removeHttpsBlocks += 'MCP' }
 if ($RemoteMode -and $WebconHost) { $vars.WEBCON_SELF_HOSTS = $WebconHost.Split('.')[0] }
 # WEBCON host IP addresses (Solr / Service called by IP) - excluded like the host name (alert W9, WEBCON – Operations dashboard)
 $selfIps = @()
@@ -684,12 +824,15 @@ $rendered = @(
     @{ T = 'grafana\provisioning\alerting\rules-webcon.yaml';       O = 'grafana\provisioning\alerting\rules-webcon.yaml' }
     @{ T = 'grafana\provisioning\alerting\rules-stack.yaml';        O = 'grafana\provisioning\alerting\rules-stack.yaml' }
 )
+if ($EnableHttps) { $rendered += @{ T = 'caddy\Caddyfile'; O = 'caddy\Caddyfile' } }
 foreach ($r in $rendered) {
-    $content = Expand-StackTemplate -TemplatePath (Join-Path $Templates $r.T) -Variables $vars -RemoveBlocks $removeBlocks
+    $content = Expand-StackTemplate -TemplatePath (Join-Path $Templates $r.T) -Variables $vars -RemoveBlocks ($removeBlocks + $removeHttpsBlocks)
     Write-Utf8NoBom -Path (Join-Path $Layout.Config $r.O) -Content $content
     Write-Ok "config\$($r.O)"
 }
 foreach ($d in 'prometheus', 'loki', 'tempo', 'alloy', 'grafana') { New-Directory (Join-Path $Layout.Data $d) }
+# Caddy storage holds the private key of the local CA - ACL as for secrets
+if ($EnableHttps) { Protect-SecretsDirectory -Path (Join-Path $Layout.Data 'caddy') }
 if ($TempoMigrate) {
     # Tempo 2.x leftovers: ingester WAL (written to storage by /flush) and metrics-generator local_blocks (already in storage).
     # Blocks in storage stay - 3.x reads them (TraceQL metrics over the history from before the upgrade).
@@ -718,6 +861,11 @@ Write-Ok 'loki.yaml'
 $r = Invoke-NativeTool -FilePath $Exe.Alloy -Arguments @('fmt', (Join-Path $Layout.Config 'alloy\config.alloy'))
 if ($r.ExitCode -ne 0) { throw "Alloy: config.alloy syntax error (alloy fmt)`n$($r.Output)" }
 Write-Ok 'config.alloy (syntax)'
+if ($EnableHttps) {
+    $r = Invoke-NativeTool -FilePath $Exe.Caddy -Arguments @('validate', '--config', (Join-Path $Layout.Config 'caddy\Caddyfile'), '--adapter', 'caddyfile')
+    if ($r.ExitCode -ne 0) { throw "Caddy: invalid Caddyfile (caddy validate)`n$($r.Output)" }
+    Write-Ok 'Caddyfile'
+}
 
 # ---------------------------------------------------------------------
 Write-Step 'Grafana dashboards'
@@ -811,6 +959,37 @@ Install-WinSWService -Id $ServiceIds.Grafana -DisplayName 'Observability - Grafa
     -WorkingDirectory $grafanaHome -LogDirectory "$($Layout.Logs)\grafana" `
     -WinSWExe $Exe.WinSW -ServicesRoot $Layout.Services
 
+if ($EnableHttps) {
+    Install-WinSWService -Id $CaddyId -DisplayName 'Observability - Caddy' `
+        -Description 'Caddy - HTTPS reverse proxy for Grafana (WEBCON observability stack)' `
+        -Executable $Exe.Caddy -Arguments "run --config `"$cfg\caddy\Caddyfile`" --adapter caddyfile" `
+        -WorkingDirectory "$dat\caddy" -LogDirectory "$($Layout.Logs)\caddy" `
+        -DependsOn @($ServiceIds.Grafana) `
+        -WinSWExe $Exe.WinSW -ServicesRoot $Layout.Services
+} elseif (Get-Service -Name $CaddyId -ErrorAction SilentlyContinue) {
+    # -EnableHttps:$false - the CA in data\caddy stays (enabling again keeps the same root certificate)
+    Uninstall-WinSWService -Id $CaddyId -ServicesRoot $Layout.Services
+}
+
+if ($EnableMcp) {
+    # Read-only tool categories available in Grafana OSS (no Grafana Cloud: incident, oncall, asserts, pyroscope);
+    # no raw API proxy (api), no rendering (requires the image renderer plugin)
+    $mcpTools = 'search,datasource,prometheus,loki,tempo,alerting,dashboard,folder,navigation,annotations'
+    $mcpArgs = "-t streamable-http --address 127.0.0.1:$McpPort --disable-write --require-user-credentials --log-tool-calls --usage-stats disabled"
+    # -McpSql: query_sql passes the query through unfiltered - read-only only thanks to the data source login
+    if ($McpSql) { $mcpTools += ',sql'; $mcpArgs += ' --enable-query' }
+    $mcpArgs += " --enabled-tools $mcpTools"
+    Install-WinSWService -Id $McpId -DisplayName 'Observability - MCP server for Grafana' `
+        -Description 'mcp-grafana - read-only access to Grafana for AI clients (WEBCON observability stack)' `
+        -Executable $Exe.McpGrafana -Arguments $mcpArgs `
+        -WorkingDirectory "$dat\mcp-grafana" -LogDirectory "$($Layout.Logs)\mcp-grafana" `
+        -DependsOn @($ServiceIds.Grafana) -Environment @{ GRAFANA_URL = 'http://127.0.0.1:3000' } `
+        -WinSWExe $Exe.WinSW -ServicesRoot $Layout.Services
+} elseif (Get-Service -Name $McpId -ErrorAction SilentlyContinue) {
+    # -EnableMcp:$false - the service account mcp-reader and its tokens stay in Grafana
+    Uninstall-WinSWService -Id $McpId -ServicesRoot $Layout.Services
+}
+
 # ---------------------------------------------------------------------
 Write-Step 'Starting services'
 $ready = [ordered]@{
@@ -832,6 +1011,46 @@ foreach ($name in $ready.Keys) {
     }
 }
 
+$McpTokenFile = Join-Path $Layout.Secrets 'grafana-mcp-token.txt'
+if ($EnableMcp) {
+    # Service account for the smoke test and local clients; remote users - own Viewer tokens (tool call log per person)
+    if ($failed -notcontains 'Grafana') {
+        $tokenState = Set-GrafanaServiceAccountToken -PasswordFile $grafanaPwdFile -Name 'mcp-reader' -Role 'Viewer' -TokenFile $McpTokenFile
+        if ($tokenState) { Write-Ok "Grafana service account mcp-reader (Viewer): token $tokenState ($McpTokenFile)" }
+    }
+    Start-Service -Name $McpId
+    if (Wait-HttpReady -Url "http://127.0.0.1:$McpPort/healthz" -TimeoutSec 60) {
+        Write-Ok "MCP server ready (http://127.0.0.1:$McpPort/mcp)"
+    } else {
+        Write-Warn "The MCP server did not respond at http://127.0.0.1:$McpPort/healthz - check $($Layout.Logs)\mcp-grafana"
+        $failed += 'MCP'
+    }
+}
+
+$CaddyRootExport = Join-Path $Layout.Config 'caddy\caddy-root-ca.crt'
+if ($EnableHttps) {
+    Start-Service -Name $CaddyId
+    $caddyOk = $true
+    if ($HttpsMode -eq 'internal') {
+        $rootCert = Import-CaddyRootCertificate -StorageDir (Join-Path $Layout.Data 'caddy') -ExportPath $CaddyRootExport
+        if ($rootCert) {
+            Write-Ok "Caddy local CA: $($rootCert.Subject), valid until $($rootCert.NotAfter.ToString('yyyy-MM-dd')) (trusted on this machine)"
+        } else {
+            Write-Warn "Caddy did not create the local CA root certificate - check $($Layout.Logs)\caddy"
+            $caddyOk = $false
+        }
+    }
+    # ACME: the first certificate may take a while (challenge) - longer wait
+    $timeout = 60
+    if ($HttpsMode -eq 'acme') { $timeout = 180 }
+    if ($caddyOk -and (Wait-HttpReady -Url "$HttpsUrl/api/health" -TimeoutSec $timeout)) {
+        Write-Ok "Caddy ready ($HttpsUrl, certificate verified)"
+    } else {
+        Write-Warn "Caddy did not respond at $HttpsUrl/api/health with a trusted certificate - check $($Layout.Logs)\caddy"
+        $failed += 'Caddy'
+    }
+}
+
 if ($failed -notcontains 'Grafana') {
     # alert folders renamed to English (0.9.x) - remove the old, empty Polish folders
     Remove-GrafanaEmptyFolder -PasswordFile $grafanaPwdFile -Title @(('Stos obserwowalno' + [char]0x015B + 'ci ' + [char]0x2013 + ' alerty'), ('WEBCON ' + [char]0x2013 + ' alerty'))
@@ -842,8 +1061,14 @@ Write-Step 'Firewall'
 $rules = @()
 if ($GrafanaListenAll) { $rules += @{ Name = 'Observability - Grafana'; Port = 3000 } }
 if ($OtlpListenAll)    { $rules += @{ Name = 'Observability - OTLP'; Port = '4317,4318' } }
+if ($EnableHttps) {
+    $httpsPorts = "$HttpsPort"
+    if ($HttpsMode -eq 'acme' -and $HttpsPort -ne 80) { $httpsPorts = "80,$HttpsPort" }
+    $rules += @{ Name = 'Observability - HTTPS'; Port = $httpsPorts }
+}
 # Firewall state = service state: rules of disabled switches are removed
-foreach ($off in @(@{ Name = 'Observability - Grafana'; On = [bool]$GrafanaListenAll }, @{ Name = 'Observability - OTLP'; On = [bool]$OtlpListenAll })) {
+foreach ($off in @(@{ Name = 'Observability - Grafana'; On = [bool]$GrafanaListenAll }, @{ Name = 'Observability - OTLP'; On = [bool]$OtlpListenAll },
+                   @{ Name = 'Observability - HTTPS'; On = [bool]$EnableHttps })) {
     if ($off.On) { continue }
     $stale = Get-NetFirewallRule -DisplayName $off.Name -ErrorAction SilentlyContinue
     if ($stale) {
@@ -920,6 +1145,15 @@ Save-InstallSettings -Layout $Layout -Settings @{
     WebconContentDatabase   = $WebconContentDatabase
     GrafanaListenAll        = [bool]$GrafanaListenAll
     OtlpListenAll           = [bool]$OtlpListenAll
+    EnableHttps             = [bool]$EnableHttps
+    HttpsPort               = $HttpsPort
+    HttpsMode               = $HttpsMode
+    HttpsHostNames          = @($HttpsHostNames | Where-Object { $_ })
+    HttpsUrl                = $HttpsUrl
+    AcmeEmail               = [string]$AcmeEmail
+    EnableMcp               = [bool]$EnableMcp
+    McpSql                  = [bool]$McpSql
+    McpUrl                  = $McpUrl
     SkipCommunityDashboards = [bool]$SkipCommunityDashboards
     RetentionMetricsDays    = $RetentionMetricsDays
     RetentionTracesDays     = $RetentionTracesDays
@@ -957,6 +1191,18 @@ Write-Host ''
 Write-Host 'Summary' -ForegroundColor White
 Write-Info "Grafana     http://localhost:3000  (admin / password: $grafanaPwdFile)"
 if ($newGrafanaPassword) { Write-Info "            New admin password: $newGrafanaPassword" }
+if ($EnableHttps) {
+    Write-Info "HTTPS       $HttpsUrl  (Caddy, certificate: $HttpsMode)"
+    if ($HttpsMode -eq 'internal') {
+        Write-Info "            Client machines must trust the Caddy root certificate: $CaddyRootExport"
+        Write-Info "            (Windows: Import-Certificate -FilePath caddy-root-ca.crt -CertStoreLocation Cert:\LocalMachine\Root, or GPO)"
+    }
+}
+if ($EnableMcp) {
+    Write-Info "MCP         $McpUrl  (read-only; token of a Viewer service account in the X-Grafana-Service-Account-Token header)"
+    Write-Info "            Claude Code: claude mcp add --transport http grafana $McpUrl --header `"X-Grafana-Service-Account-Token: <token>`""
+    Write-Info "            Token of the mcp-reader account: $McpTokenFile; own tokens: Grafana > Administration > Service accounts"
+}
 Write-Info 'OTLP        http://localhost:4318 (HTTP), localhost:4317 (gRPC)'
 Write-Info 'Alloy UI    http://localhost:12345'
 Write-Info 'Prometheus  http://localhost:9090'

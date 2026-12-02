@@ -62,6 +62,28 @@ The **Kept** column – whether the installer uses the previous value when run a
 | `-GrafanaListenAll` | – | yes | Grafana on all interfaces + firewall rule `Observability - Grafana` (TCP 3000, Domain/Private profiles); `-GrafanaListenAll:$false` = localhost only, the rule is removed |
 | `-OtlpListenAll` | – | yes | OTLP reception from the network (WEBCON on another machine **without** an agent) + rule `Observability - OTLP`; `-OtlpListenAll:$false` = disable, the rule is removed |
 
+## HTTPS
+
+Grafana over HTTPS through the Caddy reverse proxy (service `obs-caddy`); Grafana itself stays on `127.0.0.1:3000`. Client setup (trusting the certificate): [HTTPS and AI clients](09-https-and-ai-clients.md).
+
+| Parameter | Default | Kept | Description |
+|---|---|---|---|
+| `-EnableHttps` | – | yes | Caddy + firewall rule `Observability - HTTPS` (Domain/Private profiles); `-EnableHttps:$false` = service and rule removed (the local CA in `data\caddy` is kept – enabling again keeps the same root certificate) |
+| `-HttpsPort` | `0` | yes | `0` = the first free one of 443, 8443, 9443, … (IIS of the WEBCON Portal usually holds 443); the selected port is kept |
+| `-HttpsMode` | `internal` | yes | `internal` = Caddy local CA, certificates renewed automatically; client machines must trust `config\caddy\caddy-root-ca.crt` (the installer trusts it on the stack machine). `certificate` = own PEM files. `acme` = Let's Encrypt, only for a public name reachable from the internet on ports 80 and 443 |
+| `-HttpsHostNames` | FQDN, short name, IPv4 | yes | names in the certificate; the first one is the Grafana address (`root_url`, links in alerts). Required for `acme` |
+| `-HttpsCertificateFile` / `-HttpsKeyFile` | – | yes (copy in `secrets`) | `certificate`: certificate (with the chain) and unencrypted private key in PEM format |
+| `-AcmeEmail` | – | yes | `acme`: e-mail of the ACME account |
+
+## MCP server
+
+Read-only access to Grafana for AI clients (e.g. Claude Code) through the MCP server `mcp-grafana` (service `obs-mcp-grafana`, `127.0.0.1:3001`; [client setup](09-https-and-ai-clients.md)). With `-EnableHttps` it is available remotely at `<HTTPS address>/mcp`, otherwise only on the stack machine (`http://127.0.0.1:3001/mcp`). Every client sends the token of a Grafana service account with the Viewer role in the `X-Grafana-Service-Account-Token` header; requests without a token are rejected.
+
+| Parameter | Default | Kept | Description |
+|---|---|---|---|
+| `-EnableMcp` | – | yes | MCP server: metrics, logs, traces, dashboards, alerts, annotations – no write tools. The installer creates the service account `mcp-reader` (Viewer) with a token in `secrets\grafana-mcp-token.txt`; give each user an own Viewer token (Grafana → *Administration* → *Service accounts*) – tool calls are logged per account. `-EnableMcp:$false` = service removed (the service account stays) |
+| `-McpSql` | – | yes | with `-EnableMcp`: also SQL tools (list databases / tables, `query_sql`) for SQL data sources such as *WEBCON SQL*. The query is passed to SQL Server unchanged – the data source login must have read-only permissions |
+
 ## Remote mode
 
 Description: [Remote mode](04-remote-mode.md).

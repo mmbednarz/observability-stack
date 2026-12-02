@@ -60,6 +60,17 @@ Always start with the smoke test (PowerShell as administrator, repository direct
 | WinSW services | `C:\Observability\logs\<component>\*.wrapper.log` |
 | installation configuration | `C:\Observability\config\install-settings.json` |
 
+## HTTPS and MCP
+
+| Symptom | Cause / solution |
+|---|---|
+| browser: certificate warning; client: `self-signed certificate in certificate chain` / `unable to get local issuer certificate` | the client does not trust the Caddy root certificate – import `caddy-root-ca.crt`; Node.js clients that do not read the Windows store (Claude Desktop with `mcp-remote`, Claude Code installed through npm on Node.js older than 22.15) additionally need `NODE_EXTRA_CA_CERTS` ([details](09-https-and-ai-clients.md#trusting-the-root-certificate)) |
+| MCP: `401` | missing, wrong, expired or revoked token – check the `X-Grafana-Service-Account-Token` header and the service account in Grafana |
+| the installer selected port 8443 instead of 443 | port 443 is held by IIS (WEBCON Portal) – use the address with the port; `-HttpsPort` selects another one |
+| `Caddy did not respond … with a trusted certificate` (WARN) | Caddy log `C:\Observability\logs\caddy`; a name from `-HttpsHostNames` does not resolve to the stack machine, or the root certificate is not in `LocalMachine\Root` |
+| `/mcp` opens the Grafana page or `404` | the MCP server is disabled (`-EnableMcp`) – run the installer with `-EnableMcp` |
+| MCP tool errors: `access denied` / SQL permission denied | the Viewer role or the data source login has no permission to the data – see [permissions](02-requirements-and-preparation.md) |
+
 ## Corrupted Tempo index
 
 Symptom: the “Where the time goes” panels and other TraceQL-based panels show `reading parquet file metadata: missing required field`; smoke test: `Tempo: TraceQL metrics` error.
