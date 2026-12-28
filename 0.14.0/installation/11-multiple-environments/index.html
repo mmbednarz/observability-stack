@@ -1,0 +1,1451 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Metrics, traces and logs for WEBCON performance analysis">
+      
+      
+      
+        <link rel="canonical" href="https://mmbednarz.github.io/observability-stack/0.14.0/installation/11-multiple-environments/">
+      
+      
+        <link rel="prev" href="../10-coexistence/">
+      
+      
+        <link rel="next" href="../../user-guide/01-grafana-in-10-minutes/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Multiple environments on one stack - Observability Stack (WEBCON)</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#multiple-environments-on-one-stack" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Observability Stack (WEBCON)" class="md-header__button md-logo" aria-label="Observability Stack (WEBCON)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Observability Stack (WEBCON)
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Multiple environments on one stack
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/mmbednarz/observability-stack" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    observability-stack
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Observability Stack (WEBCON)" class="md-nav__button md-logo" aria-label="Observability Stack (WEBCON)" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Observability Stack (WEBCON)
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/mmbednarz/observability-stack" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    observability-stack
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Installation
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../01-quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick start – installation on a single machine (all-in-one)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../02-requirements-and-preparation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Requirements and preparation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03-webcon-configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    WEBCON configuration (Set-WebconTelemetry.ps1)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../04-remote-mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remote mode – stack on a separate machine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../05-upgrade/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upgrade
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../06-uninstall/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Uninstall
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../07-troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../08-installer-parameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installer parameters (Install-ObservabilityStack.ps1)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../09-https-and-ai-clients/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTPS and AI clients (MCP)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../10-coexistence/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coexistence with existing monitoring
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multiple environments on one stack
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multiple environments on one stack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#adding-an-environment-remote-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Adding an environment (remote mode)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changing-an-environment-and-upgrading-the-stack" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing an environment and upgrading the stack
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#removing-an-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removing an environment
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dashboards-and-alerts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dashboards and alerts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upgrading-from-0130-or-older" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading from 0.13.0 or older
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/01-grafana-in-10-minutes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grafana in 10 minutes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/02-concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/03-webcon-performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    “WEBCON – Performance” dashboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/04-webcon-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    “WEBCON – Operations” dashboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/05-sql-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    “SQL Server – WEBCON” dashboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/06-windows-host/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    “Windows – Host load” dashboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/07-alerts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Alerts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/08-scenarios/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scenarios – from symptom to cause
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/09-availability-and-backlog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    “WEBCON – Availability and backlog” dashboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../user-guide/10-ai-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI analysis guide (Grafana MCP)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#how-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#adding-an-environment-remote-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Adding an environment (remote mode)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changing-an-environment-and-upgrading-the-stack" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing an environment and upgrading the stack
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#removing-an-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removing an environment
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dashboards-and-alerts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dashboards and alerts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upgrading-from-0130-or-older" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading from 0.13.0 or older
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limits
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="multiple-environments-on-one-stack">Multiple environments on one stack<a class="headerlink" href="#multiple-environments-on-one-stack" title="Permanent link">&para;</a></h1>
+<p>One stack (Grafana, Prometheus, Tempo, Loki) can collect data from several WEBCON environments, e.g. TEST and PROD. Every metric, log and trace carries the environment name, and all dashboards and alerts have a filter for it.</p>
+<div class="highlight"><pre><span></span><code>WEBCON TEST hosts ─ agents (environment=TEST) ─┐
+                                               ├─&gt; stack VM ─&gt; Grafana: Environment [TEST ▾ / PROD / All]
+WEBCON PROD hosts ─ agents (environment=PROD) ─┘
+</code></pre></div>
+<h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Environment name</strong> – letters, digits, <code>.</code>, <code>_</code>, <code>-</code>, at most 24 characters (e.g. <code>PROD</code>, <code>TEST</code>, <code>dev-01</code>). It is set with <code>-EnvironmentName</code> when the environment is added; it is not derived from the computer name.</li>
+<li><strong>Label</strong> – every signal gets <code>environment=&lt;name&gt;</code>: Prometheus label <code>environment</code>, Loki stream label <code>environment</code>, trace resource attribute <code>environment</code> (TraceQL <code>resource.environment</code>). The agent of the environment sets it (the name is stored in its bundle), so the stack does not need to know which host belongs where.</li>
+<li><strong>Data of the stack itself</strong> (stack host, Grafana, Prometheus, Tempo, Loki, Alloy) – label <code>observability</code> (<code>-StackEnvironmentName</code>). In local mode the stack data belong to the local environment.</li>
+<li><strong>Modes:</strong></li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Environments</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>local (WEBCON on the stack machine)</td>
+<td>exactly one – its name is asked for at the first installation (Enter = no WEBCON environment, only the stack)</td>
+</tr>
+<tr>
+<td>remote (<a href="../04-remote-mode/">agents</a>)</td>
+<td>any number, each with its own hosts, agent bundle, SQL data sources and secrets</td>
+</tr>
+</tbody>
+</table>
+<p>Local and remote environments on one stack together are not supported: adding a remote environment to a stack in local mode switches it to remote mode (the installer warns and removes the local environment).</p>
+<h2 id="adding-an-environment-remote-mode">Adding an environment (remote mode)<a class="headerlink" href="#adding-an-environment-remote-mode" title="Permanent link">&para;</a></h2>
+<p>On the stack VM, specify the name and the hosts of the new environment:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">cd </span><span class="n">C</span><span class="p">:\</span><span class="n">Observability</span><span class="p">\</span><span class="n">app</span>
+<span class="p">.\</span><span class="nb">Install-ObservabilityStack</span><span class="p">.</span><span class="n">ps1</span> <span class="n">-EnvironmentName</span> <span class="n">TEST</span> <span class="n">-WebconHost</span> <span class="n">WEBCONTEST01</span> <span class="n">-SqlHost</span> <span class="n">SQLTEST01</span> <span class="n">-PortalUrl</span> <span class="n">https</span><span class="p">://</span><span class="n">bps-test</span><span class="p">.</span><span class="n">example</span><span class="p">.</span><span class="n">com</span>
+</code></pre></div>
+<p>The parameters of the environment (<code>-WebconHost</code>, <code>-SqlHost</code>, <code>-SqlInstanceName</code>, <code>-SqlPort</code>, <code>-PortalProbe</code>, <code>-PortalUrl</code>, <code>-WebconSqlServer</code>, <code>-WebconContentDatabase</code>, <code>-WebconDbMetrics</code>, <code>-WebconSqlReaderLogin</code>, <code>-AgentAddress</code>, <code>-CreateSqlLogins</code>, <code>-McpConfigSql</code>) apply only to the environment named in <code>-EnvironmentName</code>; the other environments stay unchanged. A new environment without <code>-WebconHost</code> / <code>-SqlHost</code> = error.</p>
+<p>The installer creates per environment:</p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Name</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>agent bundle</td>
+<td><code>C:\Observability\agent-bundle\TEST</code> and <code>C:\Observability\agent-bundle-TEST.zip</code></td>
+</tr>
+<tr>
+<td>secrets (SQL login passwords)</td>
+<td><code>C:\Observability\secrets\env\TEST</code></td>
+</tr>
+<tr>
+<td>Grafana data sources</td>
+<td><em>WEBCON SQL – TEST</em> (uid <code>webcon-sql-TEST</code>), with <code>-McpConfigSql</code> also <em>WEBCON MCP SQL – TEST</em> (uid <code>webcon-mcp-sql-TEST</code>); a dot in the name becomes <code>_</code> in the uid</td>
+</tr>
+<tr>
+<td>firewall</td>
+<td>one rule <code>Observability - Agenci</code> – addresses of the agents of all environments</td>
+</tr>
+</tbody>
+</table>
+<p>Then install the agents on the hosts of the environment from <strong>its</strong> bundle – <a href="../04-remote-mode/#step-2-sql-host">Remote mode, steps 2–4</a>. The first environment is added the same way (<code>-EnvironmentName</code> is required with <code>-WebconHost</code> / <code>-SqlHost</code>).</p>
+<h2 id="changing-an-environment-and-upgrading-the-stack">Changing an environment and upgrading the stack<a class="headerlink" href="#changing-an-environment-and-upgrading-the-stack" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Goal</th>
+<th>Command</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>change a parameter of one environment</td>
+<td><code>.\Install-ObservabilityStack.ps1 -EnvironmentName PROD -PortalUrl https://bps.example.com</code></td>
+</tr>
+<tr>
+<td>upgrade the stack (all environments)</td>
+<td><code>.\Install-ObservabilityStack.ps1 -NonInteractive</code> – with several environments: the stack only, environment settings unchanged, all agent bundles generated again</td>
+</tr>
+<tr>
+<td>one environment: environment parameters without the name</td>
+<td>allowed – they apply to the only environment</td>
+</tr>
+<tr>
+<td>several environments: environment parameters without <code>-EnvironmentName</code></td>
+<td>error – specify the environment</td>
+</tr>
+</tbody>
+</table>
+<p>After a stack upgrade to a new version, install the agents again from the new bundles (each environment from its own <code>agent-bundle-&lt;name&gt;.zip</code>).</p>
+<h2 id="removing-an-environment">Removing an environment<a class="headerlink" href="#removing-an-environment" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="p">.\</span><span class="nb">Install-ObservabilityStack</span><span class="p">.</span><span class="n">ps1</span> <span class="n">-RemoveEnvironment</span> <span class="n">TEST</span>
+</code></pre></div>
+<p>Removes the agent bundle, the secrets, the data sources and the addresses from the firewall rule of the environment. The collected data stay until the retention ends. On the hosts of the environment: <a href="../06-uninstall/#remote-mode--removing-the-agent">Uninstall → agent</a>. Only remote environments can be removed; the local environment is replaced by renaming it.</p>
+<p><strong>Renaming</strong> – local mode: <code>-EnvironmentName NEWNAME</code> (the data collected so far keep the old name). Remote mode: add the environment under the new name, install the agents from its bundle, then remove the old environment.</p>
+<blockquote>
+<p>After renaming or removing an environment, the alerts <em>W4 No Service heartbeat</em> and <em>O3 No telemetry from WEBCON WorkFlow Service</em> report the <strong>old</strong> name for up to 24 hours – they detect a source that sent data in the last 24 hours and stopped. The alerts resolve themselves.</p>
+</blockquote>
+<h2 id="dashboards-and-alerts">Dashboards and alerts<a class="headerlink" href="#dashboards-and-alerts" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Environment</strong> variable at the top of every dashboard:</li>
+<li><em>WEBCON – Performance</em>, <em>WEBCON – Operations</em>, <em>SQL Server</em>, <em>Windows – Host load</em>: <strong>one</strong> environment or <em>All</em> – sums, percentiles and tables by ID (paths, rules, actions – IDs repeat between environments) are meaningful for one environment; use <em>All</em> only with one environment.</li>
+<li><em>Start – WEBCON Observability</em> and <em>WEBCON – Availability and backlog</em>: several environments at once – tiles show one value per environment.</li>
+<li><em>WEBCON – Operations</em>: the <em>Content database</em> variable selects the <em>WEBCON SQL – <environment></em> data source of the selected environment.</li>
+<li><em>SQL Server</em>: the <em>Instance</em> variable – SQL Server instances of the selected environment.</li>
+<li><strong>Alerts</strong> are evaluated per environment; the summary starts with the environment name, e.g. <code>[PROD] Portal requests p95 4.2 s (threshold 3 s)</code>.</li>
+<li>Data from before the upgrade to 0.14.0 have no <code>environment</code> label: dashboards show them only with <em>All</em> (metrics and logs; TraceQL panels – traces – do not show them at all).</li>
+</ul>
+<p>User guide: <a href="../../user-guide/01-grafana-in-10-minutes/#variables-filters-at-the-top">Grafana in 10 minutes → Variables</a>.</p>
+<h2 id="upgrading-from-0130-or-older">Upgrading from 0.13.0 or older<a class="headerlink" href="#upgrading-from-0130-or-older" title="Permanent link">&para;</a></h2>
+<ul>
+<li><code>-NonInteractive</code> alone migrates the configuration to one environment: name = the previous <code>-EnvironmentName</code> (none saved = computer name of the stack – continuity of the data), the hosts, SQL settings and secrets of the existing installation (secrets of a remote environment are moved to <code>secrets\env\&lt;name&gt;</code>). The <code>agent-bundle.zip</code> bundle is replaced by <code>agent-bundle-&lt;name&gt;.zip</code>; the data sources <em>WEBCON SQL</em> / <em>WEBCON MCP SQL</em> are replaced by <em>WEBCON SQL – <name></em> / <em>WEBCON MCP SQL – <name></em> (own dashboards that use the uid <code>webcon-sql</code> must be changed to <code>webcon-sql-&lt;name&gt;</code>).</li>
+<li>In remote mode the stack data change their label to <code>observability</code> (previously the environment name).</li>
+<li><strong>Install the agents again</strong> from the new bundle. Until then the data sent by an old agent have no <code>environment</code> label (shown only with <em>All</em>); the smoke test reports it (<code>host metrics without environment=...</code>, <code>Metrics without the environment label from: ...</code>).</li>
+</ul>
+<h2 id="verification">Verification<a class="headerlink" href="#verification" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="n">C</span><span class="p">:\</span><span class="n">Observability</span><span class="p">\</span><span class="n">app</span><span class="p">\</span><span class="nb">Test-ObservabilityStack</span><span class="p">.</span><span class="n">ps1</span>
+</code></pre></div>
+<p>The <em>Remote agents</em> section checks each environment separately (<code>[TEST] WEBCONTEST01 - host metrics</code>, SQL metrics, WEBCON telemetry, agent test log) and the <em>WEBCON SQL – <environment></em> data sources.</p>
+<h2 id="limits">Limits<a class="headerlink" href="#limits" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Each environment multiplies the number of series (spanmetrics, alerts) – the Prometheus memory and disk grow roughly in proportion to the number of environments.</li>
+<li>One WEBCON server per environment role (farms – several Portals in one environment – are distinguished only by the <code>instance</code> / host name).</li>
+<li>Grafana permissions per environment are not configured – every user sees all environments.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Unofficial project – not a WEBCON product; no support or warranty (MIT license).
+    </div>
+  
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.top", "search.highlight", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
