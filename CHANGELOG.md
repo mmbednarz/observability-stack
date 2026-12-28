@@ -2,6 +2,36 @@
 
 Format: one section per version – **Changes** and **Requires action** (manual steps when upgrading from the previous version). Numbering follows [SemVer](https://semver.org/): major = a change that requires manual migration, minor = new features, patch = fixes.
 
+## [0.14.0] – 2026-12-28
+
+### Changes
+
+- **Multiple WEBCON environments on one stack** (e.g. TEST and PROD): every metric, log and trace carries the `environment` label (Loki stream label, trace resource attribute `environment`, spanmetrics dimension), set by the agent of the environment. Remote mode: `-EnvironmentName <name>` with `-WebconHost` / `-SqlHost` adds an environment – its own agent bundle (`agent-bundle-<name>.zip`), secrets (`secrets\env\<name>`) and SQL data sources; the other environments stay unchanged. `-RemoveEnvironment <name>` removes one. Local mode keeps exactly one environment. New documentation page *Multiple environments*.
+- `-EnvironmentName` no longer defaults to the computer name: the installer asks for the name of the WEBCON environment at the first installation (local mode) and requires it with `-WebconHost` / `-SqlHost` for a new environment. Data of the stack itself (stack host, Grafana, Prometheus, Tempo, Loki, Alloy) get the label `observability` (`-StackEnvironmentName`) when there is no local environment.
+- **Dashboards**: *Environment* variable on all dashboards – one environment or *All* on the analytical dashboards (*WEBCON – Performance*, *WEBCON – Operations*, *SQL Server*, *Windows – Host load*), several environments on *Start* and *WEBCON – Availability and backlog* (tiles per environment). *SQL Server*: new *Instance* variable. *WEBCON – Operations*: *Content database* variable – the SQL data source of the selected environment.
+- **SQL data sources per environment**: *WEBCON SQL – <environment>* (uid `webcon-sql-<environment>`) and *WEBCON MCP SQL – <environment>* (uid `webcon-mcp-sql-<environment>`) replace *WEBCON SQL* / *WEBCON MCP SQL*.
+- **Alerts** are evaluated per environment; summaries start with the environment name (`[PROD] …`).
+- **Smoke test**: the *Remote agents* section checks each environment separately and reports agents from older bundles (data without the `environment` label). `-WebconHost` / `-SqlHost` given as a DNS alias (different from the computer name) no longer reports missing host metrics.
+- **SQL logins automatically** (`-CreateSqlLogins`): the installer creates the exporter and reader logins and grants the permissions as a sysadmin account (generated passwords saved as secrets, no password prompts); without sysadmin it saves a script for a DBA. `-EnableSqlTcp` enables TCP on a static port for a local SQL Server (instance restart). The same without installing the stack: `scripts\Initialize-SqlLogins.ps1` (`-PrintOnly` = script for a DBA).
+- **WEBCON configuration for the AI assistant** (`-McpConfigSql`, with `-EnableMcp -McpSql`): data source *WEBCON MCP SQL – <environment>* with read-only access to names of processes, steps, paths, actions and rules and to the WEBCON logs (login `svc_obs_mcp_reader`, `sql\grant-webcon-mcp-reader.sql`) – the AI maps ids from traces to names.
+- **AI analysis guide**: dashboard *WEBCON – AI analysis guide* (uid `webcon-ai-guide`) and user guide page *AI analysis* – data sources, labels, span names, ready queries and pitfalls for an AI client connected through the MCP server.
+- **Coexistence with existing monitoring**: Alloy ports `-OtlpGrpcPort`, `-OtlpHttpPort`, `-AlloyUiPort` (stack and agent); telemetry forwarding to another OTLP collector (`-ForwardOtlpEndpoint`, `-ForwardOtlpProtocol`, `-ForwardSignals`, `-ForwardOtlpHeaders`; in remote mode sent by the agent on the WEBCON host). `Set-WebconTelemetry.ps1` reports telemetry already configured on the host (other exporters, `OTEL_*` variables, .NET profilers of APM agents) and asks whether to keep other enabled exporters (`-KeepOtherExporters`; `-Force` disables them as before). New documentation page *Coexistence with existing monitoring*.
+- **WEBCON 2027.1**: *WEBCON – Performance*, panel *Thread pool* – also shows the metrics without the `_total` suffix (`dotnet_thread_pool_thread_count`, `dotnet_thread_pool_queue_length` in WEBCON 2027.1); OTLP metrics require WEBCON 2027.1.2 or later. Content database metrics (`-WebconDbMetrics`) work without the column `WFTimeouts.TIM_IsNightOnly`, removed in 2027.1.
+- **Portal probe**: when the IIS bindings of the Portal have only host names (default in WEBCON 2027.1), the probe sends the host name instead of `localhost` – no more false *Portal unavailable* (HTTP 404).
+- `Set-WebconTelemetry.ps1`: up to 3 start attempts of the WEBCON Service after the configuration change (previously one failed start left the service stopped).
+- `-ConfigureWebcon` with `-NonInteractive` no longer stops at the confirmation prompt; exporters of other monitoring systems are kept.
+- SQL login verification connects over TCP, like the exporter and Grafana – an address that works only locally (e.g. `.\SQLEXPRESS` without SQL Browser) is now reported during installation. With `-EnableSqlTcp` such an address is replaced with `localhost,<port>`.
+
+### Requires action
+
+- **Remote mode – install the agents again** from the new bundles (`C:\Observability\agent-bundle-<environment>.zip`; `agent-bundle.zip` is removed). Until then the data from an old agent have no `environment` label – dashboards show them only with *Environment* = *All*; the smoke test reports it.
+- The upgrade migrates the configuration to one environment: name = the previous `-EnvironmentName` (none saved = computer name of the stack). Rename it if needed: local mode `-EnvironmentName <new name>`; remote mode – add the environment under the new name, install the agents from its bundle and remove the old one (`-RemoveEnvironment`). After a rename the alerts *W4* / *O3* report the old name for up to 24 hours.
+- Remote mode: the data of the stack itself change their label to `observability`.
+- Own dashboards or links using the data source uid `webcon-sql` / `webcon-mcp-sql`: change to `webcon-sql-<environment>` / `webcon-mcp-sql-<environment>`.
+- Automated installation scripts: `-NonInteractive` with WEBCON parameters (`-SqlServer`, `-ServiceLogPath`, `-PortalUrl`, `-WebconSqlReaderLogin`, `-ConfigureWebcon`, `-WebconHost`, `-SqlHost`) on a new installation requires `-EnvironmentName`.
+- Data from before the upgrade have no `environment` label: dashboards show them only with *All*; TraceQL panels (traces) do not show them.
+- Up to 5 minutes after the upgrade, alert rules joining series (e.g. *O5*) may report a `many-to-many` error – old and new series overlap; it resolves itself.
+
 ## [0.13.0] – 2026-12-02
 
 ### Changes

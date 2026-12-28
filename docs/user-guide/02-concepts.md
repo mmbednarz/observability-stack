@@ -20,6 +20,7 @@
 | **TraceQL metrics** | statistics calculated directly from traces in Tempo (“Where the time goes” tables) – they work for a range of up to 7 days; count, total time, average and max are exact | path ranking |
 | **Log** | a message written by WEBCON (Serilog), with a level and often with a `trace_id` | `Error getting data for DataSource …` |
 | **Log level** | `Information`, `Warning`, `Error`, `Fatal` | |
+| **Environment** (`environment`) | WEBCON environment the data come from (e.g. `PROD`, `TEST`); `observability` = the stack itself | dashboard variable *Environment* |
 | **Service** (`job`, `service`) | telemetry source: `Portal` (web application under IIS) or `WebCon.WorkFlow` (WEBCON WorkFlow Service) | |
 | **SQL filter threshold** | SQL query spans shorter than the threshold (1 s by default) are dropped so as not to flood the storage – traces show only **slow** queries | |
 | **Retention** | how long data is kept: metrics 15 days, traces 8 days, logs 7 days (default) | |

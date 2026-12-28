@@ -16,3 +16,7 @@
 VERSION   text eol=lf
 LICENSE   text eol=lf
 *.txt     text eol=lf
+
+# Lab Linux files (LAB-INFRA): LF
+*.sh            text eol=lf
+lab/infra/*     text eol=lf

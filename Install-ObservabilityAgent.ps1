@@ -10,7 +10,7 @@
     Both roles:  windows_exporter (host metrics), obs-alloy service, output to the stack: OTLP gRPC + remote write.
     Sql role:    mssql exporter and Grafana reader logins (passwords from the bundle), permissions (sql\*.sql), instance TCP,
                  mssql exporter (local connection), firewall rule for the stack's Grafana.
-    Webcon role: OTLP from WEBCON received locally (127.0.0.1:4317/4318), Alloy filters (secrets, SQL threshold, duplicate logs)
+    Webcon role: OTLP from WEBCON received locally (127.0.0.1, ports -OtlpGrpcPort / -OtlpHttpPort), Alloy filters (secrets, SQL threshold, duplicate logs)
                  before sending over the network, scripts\Set-WebconTelemetry.ps1 (appsettings change + WEBCON restart).
 
 .PARAMETER Role
@@ -26,6 +26,16 @@
 .PARAMETER Force
     Do not prompt before changing WEBCON appsettings (the change restarts WEBCON).
 
+.PARAMETER OtlpGrpcPort
+    Local Alloy OTLP gRPC port (default 4317). Change it when another collector already uses the port on this host.
+    0 (default) = the value from the previous agent installation, otherwise 4317.
+
+.PARAMETER OtlpHttpPort
+    Local Alloy OTLP HTTP port - WEBCON sends to it (default 4318). 0 = previous value, otherwise 4318.
+
+.PARAMETER AlloyUiPort
+    Alloy UI and self-metrics port (127.0.0.1 only, default 12345). 0 = previous value, otherwise 12345.
+
 .EXAMPLE
     .\Install-ObservabilityAgent.ps1 -Role Sql -EnableSqlTcp
 .EXAMPLE
@@ -38,7 +48,10 @@ param(
     [string]$SettingsPath = (Join-Path $PSScriptRoot 'agent-settings.json'),
     [switch]$EnableSqlTcp,
     [switch]$SkipWebconConfig,
-    [switch]$Force
+    [switch]$Force,
+    [ValidateRange(0, 65535)][int]$OtlpGrpcPort = 0,
+    [ValidateRange(0, 65535)][int]$OtlpHttpPort = 0,
+    [ValidateRange(0, 65535)][int]$AlloyUiPort = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -58,7 +71,7 @@ $ServiceId = 'obs-alloy'
 
 Write-Host ''
 Write-Host "Observability Stack (WEBCON) $($Release.Version) - agent ($($Role -join ', '))" -ForegroundColor White
-Write-Host "Stack: $($Settings.CentralAddress)   Folder: $($Layout.Root)" -ForegroundColor White
+Write-Host "Stack: $($Settings.CentralAddress)   Environment: $($Settings.EnvironmentName)   Folder: $($Layout.Root)" -ForegroundColor White
 Write-StackDisclaimer
 Write-Host ''
 Assert-InstallLocation -SourceRoot $PSScriptRoot -Layout $Layout
@@ -96,11 +109,31 @@ if ($svc -and $svc.Status -ne 'Stopped') {
     Write-Ok "Stopped $ServiceId"
 } else { Write-Ok 'No running agent.' }
 
-$busy = @()
-foreach ($p in 4317, 4318, 12345) {
-    if (Test-TcpPortInUse -Port $p) { $busy += "$p in use by $(Get-PortOwner -Port $p)" }
+# Local Alloy ports (docs/projekt/projekt-wspolistnienie.md): parameter > previous agent installation > default
+$AgentSettingsFile = 'agent-install-settings.json'
+$previousAgent = Get-InstallSettings -Root $Layout.Root -FileName $AgentSettingsFile
+$AlloyPorts = [ordered]@{ OtlpGrpcPort = 4317; OtlpHttpPort = 4318; AlloyUiPort = 12345 }
+foreach ($k in @($AlloyPorts.Keys)) {
+    if ((Get-Variable -Name $k -ValueOnly) -ne 0) { continue }
+    $value = $AlloyPorts[$k]
+    if ($previousAgent -and $previousAgent.PSObject.Properties[$k] -and $previousAgent.$k) { $value = [int]$previousAgent.$k }
+    Set-Variable -Name $k -Value $value
 }
-if ($busy) { throw ("Agent ports in use:`n  " + ($busy -join "`n  ")) }
+if (@($OtlpGrpcPort, $OtlpHttpPort, $AlloyUiPort | Select-Object -Unique).Count -ne 3) {
+    throw "-OtlpGrpcPort ($OtlpGrpcPort), -OtlpHttpPort ($OtlpHttpPort) and -AlloyUiPort ($AlloyUiPort) must be different."
+}
+$busy = @()
+foreach ($k in $AlloyPorts.Keys) {
+    $p = [int](Get-Variable -Name $k -ValueOnly)
+    if (Test-TcpPortInUse -Port $p) { $busy += "$p (-$k) in use by $(Get-PortOwner -Port $p)" }
+}
+if ($busy) {
+    throw ("Agent ports in use:`n  " + ($busy -join "`n  ") + "`nIf another collector uses them, run again with other ports, " +
+           "e.g. -OtlpGrpcPort 24317 -OtlpHttpPort 24318 -AlloyUiPort 22345 (WEBCON is configured for the new OTLP HTTP port).")
+}
+if ($OtlpGrpcPort -ne 4317 -or $OtlpHttpPort -ne 4318 -or $AlloyUiPort -ne 12345) {
+    Write-Info "Alloy ports: OTLP gRPC $OtlpGrpcPort, OTLP HTTP $OtlpHttpPort, UI $AlloyUiPort"
+}
 
 foreach ($k in 'Root', 'Bin', 'Config', 'Data', 'Logs', 'Services', 'Downloads') { New-Directory $Layout[$k] }
 Protect-SecretsDirectory -Path $Layout.Secrets
@@ -124,9 +157,9 @@ if ($IsSql) {
         Write-Ok "TCP enabled, port $sqlPort (instance restarted)"
     } elseif ($info.TcpEnabled -and @($info.ListeningPorts).Count -gt 0) {
         $sqlPort = [int]@($info.ListeningPorts)[0]
-        Write-Warn ("The instance listens on port $sqlPort, but the stack expects $($Settings.SqlPort) (the 'WEBCON SQL' data source in Grafana). " +
+        Write-Warn ("The instance listens on port $sqlPort, but the stack expects $($Settings.SqlPort) (the 'WEBCON SQL - $($Settings.EnvironmentName)' data source in Grafana). " +
                     "The exporter will use port $sqlPort. For a static port: run again with -EnableSqlTcp (instance restart) " +
-                    "or reinstall the stack with -SqlPort $sqlPort.")
+                    "or run the stack installer with -EnvironmentName $($Settings.EnvironmentName) -SqlPort $sqlPort.")
     } else {
         throw ("TCP is disabled on instance $($Settings.SqlInstanceName) - the mssql exporter and Grafana require TCP. " +
                "Run again with -EnableSqlTcp (enables TCP on port $sqlPort + RESTARTS the SQL instance) " +
@@ -138,60 +171,19 @@ if ($IsSql) {
     try {
         $conn.Open()
         $isSysadmin = [int](Invoke-SqlScalarQuery $conn "SELECT IS_SRVROLEMEMBER('sysadmin')")
-        $readerDbExists = $false
-        if ($Settings.ReaderLogin) {
-            $dbId = Invoke-SqlScalarQuery $conn "SELECT DB_ID(N'$($Settings.WebconContentDatabase.Replace("'", "''"))')"
-            $readerDbExists = ($null -ne $dbId -and $dbId -isnot [DBNull])
-        }
     } finally { $conn.Dispose() }
     if ($isSysadmin -ne 1) {
         throw "Account $env:USERDOMAIN\$env:USERNAME does not have the sysadmin role on $($info.DataSource) - run the script as a DBA or run sql\*.sql manually."
     }
 
     Write-Step 'SQL Server - logins and permissions'
-    # DECLARE values in the sql\*.sql scripts are replaced with names from the bundle - the scripts remain the single source of permissions
-    function Set-SqlDeclare([string]$Sql, [string]$Variable, [string]$Value) {
-        $v = $Value.Replace("'", "''")
-        return [regex]::Replace($Sql, "(DECLARE\s+@$Variable\s+[a-z]+(\(max\))?\s*=\s*N')[^']*(')", { param($m) $m.Groups[1].Value + $v + $m.Groups[3].Value })
-    }
-    Set-SqlLogin -ConnectionString $adminCs -Login $Settings.ExporterLogin -Password $sqlSecrets.ExporterPassword
-    $sql = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'sql\grant-sql-exporter-permissions.sql'), [Text.Encoding]::UTF8)
-    Invoke-SqlBatches -ConnectionString $adminCs -Sql (Set-SqlDeclare $sql 'login' $Settings.ExporterLogin)
-    Write-Ok "Login $($Settings.ExporterLogin): VIEW SERVER STATE, VIEW ANY DEFINITION"
-
-    $readerOk = $false
-    if ($Settings.ReaderLogin) {
-        Set-SqlLogin -ConnectionString $adminCs -Login $Settings.ReaderLogin -Password $sqlSecrets.ReaderPassword
-        if ($readerDbExists) {
-            $sql = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'sql\grant-webcon-reader-permissions.sql'), [Text.Encoding]::UTF8)
-            $sql = Set-SqlDeclare $sql 'login' $Settings.ReaderLogin
-            $sql = Set-SqlDeclare $sql 'databases' $Settings.WebconContentDatabase
-            Invoke-SqlBatches -ConnectionString $adminCs -Sql $sql
-            Write-Ok "Login $($Settings.ReaderLogin): SELECT on 5 tables in $($Settings.WebconContentDatabase)"
-            $readerOk = $true
-        } else {
-            Write-Warn "Database $($Settings.WebconContentDatabase) not found - login $($Settings.ReaderLogin) has no permissions (the 'WEBCON SQL' data source will not work)."
-        }
-    }
-
-    # Content database metrics (WEBCONDB): exporter login + column-level SELECT (docs/projekt/projekt-dostepnosc-i-metryki-bazy.md)
-    $webconDbOk = $false
-    if ($Settings.WebconDbMetrics) {
-        $dbId = $null
-        $c2 = New-Object System.Data.SqlClient.SqlConnection($adminCs)
-        try { $c2.Open(); $dbId = Invoke-SqlScalarQuery $c2 "SELECT DB_ID(N'$($Settings.WebconContentDatabase.Replace("'", "''"))')" } finally { $c2.Dispose() }
-        if ($null -ne $dbId -and $dbId -isnot [DBNull]) {
-            $sql = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'sql\grant-webcon-db-metrics.sql'), [Text.Encoding]::UTF8)
-            $sql = Set-SqlDeclare $sql 'login' $Settings.ExporterLogin
-            $sql = Set-SqlDeclare $sql 'databases' $Settings.WebconContentDatabase
-            Invoke-SqlBatches -ConnectionString $adminCs -Sql $sql
-            Write-Ok "Login $($Settings.ExporterLogin): metrics from database $($Settings.WebconContentDatabase) (column-level SELECT)"
-            $webconDbOk = $true
-        } else {
-            Write-Warn "Database $($Settings.WebconContentDatabase) not found - WEBCON database metrics skipped."
-        }
-    }
-
+    # The sql\*.sql scripts remain the single source of permissions (shared with the stack installer: -CreateSqlLogins)
+    $grant = Initialize-ObservabilitySqlLogins -AdminConnectionString $adminCs -SqlScriptRoot (Join-Path $PSScriptRoot 'sql') `
+        -ExporterLogin $Settings.ExporterLogin -ExporterPassword $sqlSecrets.ExporterPassword `
+        -ReaderLogin $Settings.ReaderLogin -ReaderPassword $sqlSecrets.ReaderPassword `
+        -ContentDatabase $Settings.WebconContentDatabase -WithDbMetrics:([bool]$Settings.WebconDbMetrics)
+    $readerOk = $grant.ReaderOk
+    $webconDbOk = $grant.DbMetricsOk
     Write-Step 'SQL Server - login verification (TCP, like the exporter)'
     $server = "localhost,$sqlPort"
     $secure = ConvertTo-SecureString -String $sqlSecrets.ExporterPassword -AsPlainText -Force
@@ -240,8 +232,15 @@ foreach ($name in 'WinSW', 'Alloy') {
 
 # ---------------------------------------------------------------------
 Write-Step 'Alloy configuration'
+# "environment" label of all signals from this host (-EnvironmentName of the stack installer)
+$EnvironmentName = [string]$Settings.EnvironmentName
+if (-not $EnvironmentName) { throw "$SettingsPath has no EnvironmentName - generate the agent bundle again with Install-ObservabilityStack.ps1." }
 $vars = @{
+    ENVIRONMENT        = $EnvironmentName
     OTLP_BIND          = '127.0.0.1'
+    OTLP_GRPC_PORT     = $OtlpGrpcPort
+    OTLP_HTTP_PORT     = $OtlpHttpPort
+    ALLOY_UI_PORT      = $AlloyUiPort
     ALLOY_MEMORY_LIMIT = $Settings.AlloyMemoryLimit
     SQL_THRESHOLD_NS   = $Settings.SqlSpanThresholdNs
     SQL_THRESHOLD_TEXT = $Settings.SqlSpanThresholdText
@@ -261,6 +260,28 @@ $vars = @{
 $removeBlocks = @('CENTRAL', 'CENTRAL_SELF', 'RECEIVE', 'SERVICELOGS', 'SERVICENAME_FALLBACK')
 if (-not $IsSql) { $removeBlocks += 'MSSQL' }
 if (-not ($IsSql -and $webconDbOk)) { $removeBlocks += 'WEBCONDB' }
+# Telemetry forwarding (-ForwardOtlpEndpoint of the stack installer): raw WEBCON data from this host, before the filters
+$fwdEndpoint = ''
+if ($IsWebcon -and $Settings.ForwardOtlpEndpoint) { $fwdEndpoint = [string]$Settings.ForwardOtlpEndpoint }
+$fwdProtocol = 'http'
+if ($Settings.ForwardOtlpProtocol) { $fwdProtocol = [string]$Settings.ForwardOtlpProtocol }
+$fwdSignals = @('traces', 'metrics', 'logs')
+if ($Settings.ForwardSignals) { $fwdSignals = @($Settings.ForwardSignals) }
+# Headers come only from the bundle - without forwarding (or without headers) the secret is removed
+$headersPath = Join-Path $Layout.Secrets 'forward-otlp-headers.txt'
+$bundleSecrets = $null
+if ($fwdEndpoint) { $bundleSecrets = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'secrets\sql-logins.json') -Raw -Encoding UTF8 | ConvertFrom-Json }
+if ($bundleSecrets -and $bundleSecrets.ForwardOtlpHeaders) { Set-SecretFile -Path $headersPath -Content ([string]$bundleSecrets.ForwardOtlpHeaders) }
+elseif (Test-Path -LiteralPath $headersPath) { Remove-Item -LiteralPath $headersPath -Force }
+$fwd = New-ForwardConfig -Endpoint $fwdEndpoint -Protocol $fwdProtocol -Signals $fwdSignals -SecretsDir $Layout.Secrets
+foreach ($k in $fwd.Vars.Keys) { $vars[$k] = $fwd.Vars[$k] }
+$removeBlocks += $fwd.RemoveBlocks
+if ($fwdEndpoint) {
+    Write-Ok "Forwarding: $($fwd.Summary)"
+    if (-not (Test-TcpEndpoint -HostName ([Uri]$fwdEndpoint).Host -Port ([Uri]$fwdEndpoint).Port)) {
+        Write-Warn "Cannot connect to $fwdEndpoint from this host - forwarded data is dropped until the secondary collector is reachable (the stack is not affected)."
+    }
+}
 # Portal address (-PortalUrl of the stack installer) or an IIS binding with a host name (docs/projekt/projekt-sonda-portalu-adres.md)
 $portalTarget = $null
 if ($IsWebcon -and $Settings.PortalProbe -ne $false) {
@@ -298,17 +319,17 @@ Install-WinSWService -Id $ServiceId -DisplayName 'Observability - Alloy (agent)'
     -Description "Grafana Alloy - WEBCON observability stack agent ($roleText) -> $($Settings.CentralAddress)" `
     -Executable $Exe.Alloy `
     -Arguments ("run `"$($Layout.Config)\alloy\config.alloy`" --storage.path=`"$($Layout.Data)\alloy`" " +
-                "--server.http.listen-addr=127.0.0.1:12345 --disable-reporting") `
+                "--server.http.listen-addr=127.0.0.1:$AlloyUiPort --disable-reporting") `
     -WorkingDirectory "$($Layout.Data)\alloy" -LogDirectory "$($Layout.Logs)\alloy" `
     -WinSWExe $Exe.WinSW -ServicesRoot $Layout.Services
 Start-Service -Name $ServiceId
-if (Wait-HttpReady -Url 'http://127.0.0.1:12345/-/ready' -TimeoutSec 120) { Write-Ok 'Alloy ready (http://127.0.0.1:12345)' }
+if (Wait-HttpReady -Url "http://127.0.0.1:$AlloyUiPort/-/ready" -TimeoutSec 120) { Write-Ok "Alloy ready (http://127.0.0.1:$AlloyUiPort)" }
 else { throw 'Alloy did not report ready - check the Application event log (source Alloy).' }
 
 # ---------------------------------------------------------------------
 if ($IsWebcon -and -not $SkipWebconConfig) {
     Write-Step 'OpenTelemetry configuration in WEBCON (restarts Portal and Service)'
-    $p = @{ OtlpEndpoint = 'http://127.0.0.1:4318'; SqlTracing = 'Threshold' }
+    $p = @{ OtlpEndpoint = "http://127.0.0.1:$OtlpHttpPort"; SqlTracing = 'Threshold' }
     if ([int64]$Settings.SqlSpanThresholdNs -eq 0) { $p.SqlTracing = 'All' }
     if ($Force) { $p.Force = $true }
     & (Join-Path $PSScriptRoot 'scripts\Set-WebconTelemetry.ps1') @p
@@ -327,14 +348,14 @@ $body = @{ resourceLogs = @(@{
                           body = @{ stringValue = "agent $env:COMPUTERNAME ($roleText) installed" } }) })
 }) } | ConvertTo-Json -Depth 20 -Compress
 try {
-    Invoke-RestMethod -Uri 'http://127.0.0.1:4318/v1/logs' -Method Post -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 10 | Out-Null
+    Invoke-RestMethod -Uri "http://127.0.0.1:$OtlpHttpPort/v1/logs" -Method Post -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 10 | Out-Null
     Write-Ok 'Sent a test log (service_name="obs-agent-test")'
 } catch { Write-Warn "Test log not sent: $($_.Exception.Message)" }
 
 # Remote write of host metrics: agent counters (first scrape after ~15 s)
 function Get-AgentCounter([string]$Name) {
     $sum = 0.0
-    $lines = (Invoke-WebRequest 'http://127.0.0.1:12345/metrics' -UseBasicParsing -TimeoutSec 5).Content -split "`n"
+    $lines = (Invoke-WebRequest "http://127.0.0.1:$script:AlloyUiPort/metrics" -UseBasicParsing -TimeoutSec 5).Content -split "`n"
     foreach ($l in $lines) { if ($l -match "^$Name\{[^}]*\} ([0-9.eE+-]+)$") { $sum += [double]$Matches[1] } }
     return $sum
 }
@@ -352,6 +373,15 @@ if ($sent -gt 0 -and $failedSamples -eq 0) { Write-Ok "Remote write to the stack
 elseif ($failedSamples -gt 0) { Write-Warn "Remote write: $failedSamples samples rejected - check the Application event log (source Alloy)" }
 else { Write-Warn 'Remote write: no samples sent after 60 s - check the Application event log (source Alloy)' }
 
+Save-InstallSettings -Layout $Layout -FileName $AgentSettingsFile -Settings @{
+    Role         = @($Role)
+    StackVersion = $Release.Version
+    InstalledAt  = (Get-Date).ToString('s')
+    OtlpGrpcPort = $OtlpGrpcPort
+    OtlpHttpPort = $OtlpHttpPort
+    AlloyUiPort  = $AlloyUiPort
+}
+
 # ---------------------------------------------------------------------
 # Copy of the scripts in app\ (uninstall and Set-WebconTelemetry.ps1 after the bundle is deleted) - without secrets and agent-settings.json
 Write-Step 'Copying agent scripts'
@@ -363,8 +393,8 @@ $AppDir = Copy-StackApp -SourceRoot $PSScriptRoot -Layout $Layout -Release $Rele
 Write-Host ''
 Write-Host 'Summary' -ForegroundColor White
 Write-Info "Agent       $ServiceId ($roleText) -> $($Settings.CentralAddress)"
-Write-Info 'Alloy UI    http://127.0.0.1:12345 (component graph, exporter status)'
-if ($IsWebcon) { Write-Info 'OTLP        http://127.0.0.1:4318 (WEBCON sends locally)' }
+Write-Info "Alloy UI    http://127.0.0.1:$AlloyUiPort (component graph, exporter status)"
+if ($IsWebcon) { Write-Info "OTLP        http://127.0.0.1:$OtlpHttpPort (WEBCON sends locally)" }
 Write-Info 'Logs        Application event log, source Alloy'
 Write-Info "Check on the stack VM: .\Test-ObservabilityStack.ps1"
 Write-Info "Version     $($Release.Version); uninstall: $AppDir\Uninstall-ObservabilityAgent.ps1"

@@ -30,7 +30,7 @@ groups:
         for: 5m
         labels: { severity: critical }
         annotations:
-          summary: "{{ $labels.job }} ({{ $labels.instance }}) is not responding"
+          summary: "[{{ $labels.environment }}] {{ $labels.job }} ({{ $labels.instance }}) is not responding"
           description: Prometheus has been unable to scrape the component for 5 min. Check the obs-* service (Get-Service obs-*) and the logs in {{LOGS_DIR}}.
 
       - uid: stack-o2-host-silent
@@ -43,9 +43,10 @@ groups:
             model:
               refId: A
               instant: true
-              # hosts seen within 24 h with no metrics for 10 min (stack, remote agents)
+              # hosts seen within 24 h with no metrics for 10 min (stack, remote agents); unless on(instance) only -
+              # a series from before the environment label (or after an environment rename) does not fire while the host sends data
               expr: |-
-                max by (instance) (last_over_time(windows_os_info[24h]))
+                max by (instance, environment) (last_over_time(windows_os_info[24h]))
                 unless on(instance) max by (instance) (last_over_time(windows_os_info[10m]))
           - refId: B
             datasourceUid: __expr__
@@ -58,7 +59,7 @@ groups:
         for: 0s
         labels: { severity: critical }
         annotations:
-          summary: "{{ $labels.instance }}: no host metrics for over 10 min"
+          summary: "[{{ $labels.environment }}] {{ $labels.instance }}: no host metrics for over 10 min"
           description: The host sent metrics within the last 24 h. On the stack VM this usually means obs-alloy is stopped (O1 stays silent then - Alloy collects up). On an agent host, check the obs-alloy service (Application event log, source Alloy) and connectivity to port 9999 on the stack. The alert clears by itself 24 h after the host is shut down.
           __dashboardUid__: windows-host
           __panelId__: "2"
@@ -73,10 +74,11 @@ groups:
             model:
               refId: A
               instant: true
-              # Service only - the Portal under IIS may be stopped by the application pool idle timeout
+              # Service only - the Portal under IIS may be stopped by the application pool idle timeout; per environment
+              # (environment!="" - series from before the environment label would fire for 24 h after the upgrade)
               expr: |-
-                max by (job) (last_over_time(target_info{job="WebCon.WorkFlow"}[24h]))
-                unless on(job) max by (job) (last_over_time(target_info{job="WebCon.WorkFlow"}[15m]))
+                max by (job, environment) (last_over_time(target_info{job="WebCon.WorkFlow",environment!=""}[24h]))
+                unless on(job, environment) max by (job, environment) (last_over_time(target_info{job="WebCon.WorkFlow"}[15m]))
           - refId: B
             datasourceUid: __expr__
             model: { refId: B, type: reduce, expression: A, reducer: last }
@@ -88,7 +90,7 @@ groups:
         for: 0s
         labels: { severity: critical }
         annotations:
-          summary: WEBCON WorkFlow Service has sent no telemetry for over 15 min
+          summary: "[{{ $labels.environment }}] WEBCON WorkFlow Service has sent no telemetry for over 15 min"
           description: No OTLP metrics from the Service (present within 24 h). Check the “WebCon WorkFlow Service” service, the OpenTelemetry section in appsettings, and Alloy (local or the agent on the WEBCON host).
 
       - uid: stack-o4-tempo-errors
@@ -201,7 +203,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "Alloy: {{ humanize $values.B.Value }} records dropped / not sent in 5 min"
-          description: For 10 min Alloy has been dropping telemetry (memory_limiter) or failing to send it to Tempo / Loki / Prometheus. Details - Alloy UI http://127.0.0.1:12345 and the Application event log (source Alloy).
+          description: For 10 min Alloy has been dropping telemetry (memory_limiter) or failing to send it to Tempo / Loki / Prometheus. Details - Alloy UI http://127.0.0.1:{{ALLOY_UI_PORT}} and the Application event log (source Alloy).
 
       - uid: stack-o7-data-disk
         title: O7 Low disk space for stack data

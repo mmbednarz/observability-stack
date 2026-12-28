@@ -26,7 +26,7 @@ All services listen on `127.0.0.1` only – they are not visible from other comp
 - **WEBCON 2026.2 or later** (2026.1 is not supported).
 - Internet access from the server (GitHub, dl.grafana.com, grafana.com) – the installer downloads the components.
 - ~10 GB of free space on drive `C:`.
-- Free ports: 3000, 3100, 3200, 4317, 4318, 7947, 9090, 9096, 9097, 12345, 14317 (the installer checks them and reports any conflict).
+- Free ports: 3000, 3100, 3200, 4317, 4318, 7947, 9090, 9096, 9097, 12345, 14317 (the installer checks them and reports any conflict; Alloy ports 4317 / 4318 / 12345 can be changed – [Coexistence](10-coexistence.md#port-conflicts)).
 
 Details and SQL Server preparation: [Requirements and preparation](02-requirements-and-preparation.md).
 
@@ -36,9 +36,9 @@ Details and SQL Server preparation: [Requirements and preparation](02-requiremen
 2. Verify the checksum, unblock the archive (otherwise Windows blocks scripts downloaded from the internet), and extract it, e.g., to `C:\Install`:
 
    ```powershell
-   (Get-FileHash .\observability-stack-0.13.0.zip -Algorithm SHA256).Hash   # compare with the .sha256 file
-   Unblock-File .\observability-stack-0.13.0.zip
-   Expand-Archive .\observability-stack-0.13.0.zip -DestinationPath C:\Install
+   (Get-FileHash .\observability-stack-0.14.0.zip -Algorithm SHA256).Hash   # compare with the .sha256 file
+   Unblock-File .\observability-stack-0.14.0.zip
+   Expand-Archive .\observability-stack-0.14.0.zip -DestinationPath C:\Install
    ```
 
 Do not extract the package into the `C:\Observability` installation directory – the installer refuses (uninstalling with `-RemoveFiles` would delete it together with the data).
@@ -63,7 +63,7 @@ Two SQL logins are needed – details and scripts for the DBA: [Requirements and
 Open **PowerShell as administrator** (right-click → *Run as administrator*) and go to the folder with the files:
 
 ```powershell
-cd C:\Install\observability-stack-0.13.0
+cd C:\Install\observability-stack-0.14.0
 Set-ExecutionPolicy -Scope Process Bypass -Force
 ```
 
@@ -74,12 +74,14 @@ Choose one option:
 .\Install-ObservabilityStack.ps1 -SqlServer ''
 
 # b) with SQL Server metrics – the installer asks for the login and password
-.\Install-ObservabilityStack.ps1 -SqlServer 'localhost,1433' -SqlLogin svc_obs_mssql_exporter
+.\Install-ObservabilityStack.ps1 -EnvironmentName DEV -SqlServer 'localhost,1433' -SqlLogin svc_obs_mssql_exporter
 
 # c) like b) + data from the WEBCON content database for the "WEBCON – Operations" dashboard (recommended)
-.\Install-ObservabilityStack.ps1 -SqlServer 'localhost,1433' -SqlLogin svc_obs_mssql_exporter `
+.\Install-ObservabilityStack.ps1 -EnvironmentName DEV -SqlServer 'localhost,1433' -SqlLogin svc_obs_mssql_exporter `
     -WebconSqlReaderLogin svc_obs_grafana_reader -WebconContentDatabase WEBCON_Content
 ```
+
+`-EnvironmentName` – name of the WEBCON environment on this machine (e.g. `DEV`, `TEST`; letters, digits, `.`, `_`, `-`, max. 24 characters); all data get the `environment` label with this name and the dashboards have an *Environment* filter. Without the parameter the installer asks for it (Enter in option a) = only the stack, no WEBCON environment). One stack can also monitor several environments – [Multiple environments](11-multiple-environments.md).
 
 `localhost,1433` is the address of the SQL instance in `host,port` format. A named instance on a dynamic port (e.g., `localhost\SQLEXPRESS`) does not work – see the SQL Express note above.
 

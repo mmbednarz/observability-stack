@@ -26,7 +26,7 @@
       "title": "WEBCON – Performance",
       "icon": "dashboard",
       "type": "link",
-      "url": "/d/webcon-performance"
+      "url": "/d/webcon-performance?${env:queryparam}"
     },
     {
       "title": "Documentation",
@@ -44,6 +44,30 @@
   "templating": {
     "list": [
       {
+        "name": "env",
+        "label": "Environment",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(up, environment)",
+          "refId": "env"
+        },
+        "definition": "label_values(up, environment)",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": false,
+        "allValue": ".*",
+        "sort": 1,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "description": "WEBCON environment (environment label). Select one environment - panels aggregate the selected data. \"All\" also includes data collected before the label was introduced."
+      },
+      {
         "name": "instance",
         "label": "Host",
         "type": "query",
@@ -52,10 +76,10 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(windows_os_info, instance)",
+          "query": "label_values(windows_os_info{environment=~\"$env\"}, instance)",
           "refId": "instance"
         },
-        "definition": "label_values(windows_os_info, instance)",
+        "definition": "label_values(windows_os_info{environment=~\"$env\"}, instance)",
         "refresh": 1,
         "includeAll": false,
         "multi": false,
@@ -71,10 +95,10 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(windows_process_cpu_time_total{instance=~\"$instance\"}, process)",
+          "query": "label_values(windows_process_cpu_time_total{environment=~\"$env\",instance=~\"$instance\"}, process)",
           "refId": "process"
         },
-        "definition": "label_values(windows_process_cpu_time_total{instance=~\"$instance\"}, process)",
+        "definition": "label_values(windows_process_cpu_time_total{environment=~\"$env\",instance=~\"$instance\"}, process)",
         "refresh": 2,
         "includeAll": true,
         "multi": true,
@@ -128,7 +152,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (1 - avg(rate(windows_cpu_time_total{instance=~\"$instance\",mode=\"idle\"}[$__rate_interval])))",
+          "expr": "100 * (1 - avg(rate(windows_cpu_time_total{environment=~\"$env\",instance=~\"$instance\",mode=\"idle\"}[$__rate_interval])))",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -197,7 +221,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (1 - windows_memory_available_bytes{instance=~\"$instance\"} / windows_memory_physical_total_bytes{instance=~\"$instance\"})",
+          "expr": "100 * (1 - windows_memory_available_bytes{environment=~\"$env\",instance=~\"$instance\"} / windows_memory_physical_total_bytes{environment=~\"$env\",instance=~\"$instance\"})",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -266,7 +290,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * windows_memory_committed_bytes{instance=~\"$instance\"} / windows_memory_commit_limit{instance=~\"$instance\"}",
+          "expr": "100 * windows_memory_committed_bytes{environment=~\"$env\",instance=~\"$instance\"} / windows_memory_commit_limit{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -335,7 +359,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "windows_system_processor_queue_length{instance=~\"$instance\"}",
+          "expr": "windows_system_processor_queue_length{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -404,7 +428,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "min(100 * windows_logical_disk_free_bytes{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"} / windows_logical_disk_size_bytes{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"})",
+          "expr": "min(100 * windows_logical_disk_free_bytes{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"} / windows_logical_disk_size_bytes{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"})",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -477,7 +501,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "time() - windows_system_boot_time_timestamp{instance=~\"$instance\"}",
+          "expr": "time() - windows_system_boot_time_timestamp{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -551,7 +575,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum by (mode) (rate(windows_cpu_time_total{instance=~\"$instance\",mode!=\"idle\"}[$__rate_interval])) / scalar(count(count by (core) (windows_cpu_time_total{instance=~\"$instance\"})))",
+          "expr": "100 * sum by (mode) (rate(windows_cpu_time_total{environment=~\"$env\",instance=~\"$instance\",mode!=\"idle\"}[$__rate_interval])) / scalar(count(count by (core) (windows_cpu_time_total{environment=~\"$env\",instance=~\"$instance\"})))",
           "legendFormat": "{{mode}}",
           "refId": "A",
           "range": true
@@ -616,7 +640,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (1 - avg by (core) (rate(windows_cpu_time_total{instance=~\"$instance\",mode=\"idle\"}[$__rate_interval])))",
+          "expr": "100 * (1 - avg by (core) (rate(windows_cpu_time_total{environment=~\"$env\",instance=~\"$instance\",mode=\"idle\"}[$__rate_interval])))",
           "legendFormat": "core {{core}}",
           "refId": "A",
           "range": true
@@ -677,7 +701,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "windows_system_processor_queue_length{instance=~\"$instance\"}",
+          "expr": "windows_system_processor_queue_length{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "queue",
           "refId": "A",
           "range": true
@@ -732,7 +756,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(windows_system_context_switches_total{instance=~\"$instance\"}[$__rate_interval])",
+          "expr": "rate(windows_system_context_switches_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval])",
           "legendFormat": "context switches",
           "refId": "A",
           "range": true
@@ -787,7 +811,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "windows_system_processes{instance=~\"$instance\"}",
+          "expr": "windows_system_processes{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "processes",
           "refId": "A",
           "range": true
@@ -797,7 +821,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "windows_system_threads{instance=~\"$instance\"}",
+          "expr": "windows_system_threads{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "threads",
           "refId": "B",
           "range": true
@@ -865,7 +889,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "windows_memory_physical_total_bytes{instance=~\"$instance\"}",
+          "expr": "windows_memory_physical_total_bytes{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "total",
           "refId": "A",
           "range": true
@@ -875,7 +899,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "windows_memory_physical_total_bytes{instance=~\"$instance\"} - windows_memory_available_bytes{instance=~\"$instance\"}",
+          "expr": "windows_memory_physical_total_bytes{environment=~\"$env\",instance=~\"$instance\"} - windows_memory_available_bytes{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "in use",
           "refId": "B",
           "range": true
@@ -885,7 +909,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "windows_memory_available_bytes{instance=~\"$instance\"}",
+          "expr": "windows_memory_available_bytes{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "available",
           "refId": "C",
           "range": true
@@ -895,7 +919,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "windows_memory_standby_cache_normal_priority_bytes{instance=~\"$instance\"} + windows_memory_standby_cache_reserve_bytes{instance=~\"$instance\"} + windows_memory_standby_cache_core_bytes{instance=~\"$instance\"}",
+          "expr": "windows_memory_standby_cache_normal_priority_bytes{environment=~\"$env\",instance=~\"$instance\"} + windows_memory_standby_cache_reserve_bytes{environment=~\"$env\",instance=~\"$instance\"} + windows_memory_standby_cache_core_bytes{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "standby (cache)",
           "refId": "D",
           "range": true
@@ -950,7 +974,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "windows_memory_committed_bytes{instance=~\"$instance\"}",
+          "expr": "windows_memory_committed_bytes{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "commit",
           "refId": "A",
           "range": true
@@ -960,7 +984,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "windows_memory_commit_limit{instance=~\"$instance\"}",
+          "expr": "windows_memory_commit_limit{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "limit",
           "refId": "B",
           "range": true
@@ -1015,7 +1039,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(windows_memory_swap_page_reads_total{instance=~\"$instance\"}[$__rate_interval])",
+          "expr": "rate(windows_memory_swap_page_reads_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval])",
           "legendFormat": "page reads /s",
           "refId": "A",
           "range": true
@@ -1025,7 +1049,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(windows_memory_swap_page_writes_total{instance=~\"$instance\"}[$__rate_interval])",
+          "expr": "rate(windows_memory_swap_page_writes_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval])",
           "legendFormat": "page writes /s",
           "refId": "B",
           "range": true
@@ -1080,7 +1104,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(windows_memory_page_faults_total{instance=~\"$instance\"}[$__rate_interval])",
+          "expr": "rate(windows_memory_page_faults_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval])",
           "legendFormat": "page faults",
           "refId": "A",
           "range": true
@@ -1139,7 +1163,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "windows_memory_pool_nonpaged_bytes{instance=~\"$instance\"}",
+          "expr": "windows_memory_pool_nonpaged_bytes{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "nonpaged",
           "refId": "A",
           "range": true
@@ -1149,7 +1173,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "windows_memory_pool_paged_bytes{instance=~\"$instance\"}",
+          "expr": "windows_memory_pool_paged_bytes{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "paged",
           "refId": "B",
           "range": true
@@ -1221,7 +1245,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (1 - rate(windows_logical_disk_idle_seconds_total{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval]))",
+          "expr": "100 * (1 - rate(windows_logical_disk_idle_seconds_total{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval]))",
           "legendFormat": "{{volume}}",
           "refId": "A",
           "range": true
@@ -1278,7 +1302,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(windows_logical_disk_read_latency_seconds_total{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval]) / rate(windows_logical_disk_reads_total{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval])",
+          "expr": "rate(windows_logical_disk_read_latency_seconds_total{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval]) / rate(windows_logical_disk_reads_total{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval])",
           "legendFormat": "{{volume}} read",
           "refId": "A",
           "range": true
@@ -1288,7 +1312,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(windows_logical_disk_write_latency_seconds_total{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval]) / rate(windows_logical_disk_writes_total{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval])",
+          "expr": "rate(windows_logical_disk_write_latency_seconds_total{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval]) / rate(windows_logical_disk_writes_total{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval])",
           "legendFormat": "{{volume}} write",
           "refId": "B",
           "range": true
@@ -1343,7 +1367,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "windows_logical_disk_requests_queued{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}",
+          "expr": "windows_logical_disk_requests_queued{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}",
           "legendFormat": "{{volume}}",
           "refId": "A",
           "range": true
@@ -1398,7 +1422,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(windows_logical_disk_reads_total{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval])",
+          "expr": "rate(windows_logical_disk_reads_total{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval])",
           "legendFormat": "{{volume}} read",
           "refId": "A",
           "range": true
@@ -1408,7 +1432,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(windows_logical_disk_writes_total{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval])",
+          "expr": "rate(windows_logical_disk_writes_total{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval])",
           "legendFormat": "{{volume}} write",
           "refId": "B",
           "range": true
@@ -1463,7 +1487,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(windows_logical_disk_read_bytes_total{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval])",
+          "expr": "rate(windows_logical_disk_read_bytes_total{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval])",
           "legendFormat": "{{volume}} read",
           "refId": "A",
           "range": true
@@ -1473,7 +1497,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(windows_logical_disk_write_bytes_total{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval])",
+          "expr": "rate(windows_logical_disk_write_bytes_total{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}[$__rate_interval])",
           "legendFormat": "{{volume}} write",
           "refId": "B",
           "range": true
@@ -1528,7 +1552,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * windows_logical_disk_free_bytes{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"} / windows_logical_disk_size_bytes{instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}",
+          "expr": "100 * windows_logical_disk_free_bytes{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"} / windows_logical_disk_size_bytes{environment=~\"$env\",instance=~\"$instance\",volume!~\"HarddiskVolume.*\"}",
           "legendFormat": "{{volume}}",
           "refId": "A",
           "range": false,
@@ -1614,7 +1638,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(windows_net_bytes_received_total{instance=~\"$instance\"}[$__rate_interval]) * 8",
+          "expr": "rate(windows_net_bytes_received_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval]) * 8",
           "legendFormat": "{{nic}} received",
           "refId": "A",
           "range": true
@@ -1624,7 +1648,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "rate(windows_net_bytes_sent_total{instance=~\"$instance\"}[$__rate_interval]) * 8",
+          "expr": "rate(windows_net_bytes_sent_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval]) * 8",
           "legendFormat": "{{nic}} sent",
           "refId": "B",
           "range": true
@@ -1634,7 +1658,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * rate(windows_net_bytes_total{instance=~\"$instance\"}[$__rate_interval]) / windows_net_current_bandwidth_bytes{instance=~\"$instance\"}",
+          "expr": "100 * rate(windows_net_bytes_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval]) / windows_net_current_bandwidth_bytes{environment=~\"$env\",instance=~\"$instance\"}",
           "legendFormat": "{{nic}} link utilization %",
           "refId": "C",
           "range": true
@@ -1720,7 +1744,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (nic) (rate(windows_net_packets_received_errors_total{instance=~\"$instance\"}[$__rate_interval]) + rate(windows_net_packets_outbound_errors_total{instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (nic) (rate(windows_net_packets_received_errors_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval]) + rate(windows_net_packets_outbound_errors_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{nic}} errors",
           "refId": "A",
           "range": true
@@ -1730,7 +1754,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (nic) (rate(windows_net_packets_received_discarded_total{instance=~\"$instance\"}[$__rate_interval]) + rate(windows_net_packets_outbound_discarded_total{instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (nic) (rate(windows_net_packets_received_discarded_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval]) + rate(windows_net_packets_outbound_discarded_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{nic}} discarded",
           "refId": "B",
           "range": true
@@ -1785,7 +1809,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(windows_tcp_connections_established{instance=~\"$instance\"})",
+          "expr": "sum(windows_tcp_connections_established{environment=~\"$env\",instance=~\"$instance\"})",
           "legendFormat": "established connections",
           "refId": "A",
           "range": true
@@ -1795,7 +1819,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum(rate(windows_tcp_segments_retransmitted_total{instance=~\"$instance\"}[$__rate_interval])) / sum(rate(windows_tcp_segments_sent_total{instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "100 * sum(rate(windows_tcp_segments_retransmitted_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval])) / sum(rate(windows_tcp_segments_sent_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "retransmissions %",
           "refId": "B",
           "range": true
@@ -1805,7 +1829,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(windows_tcp_connections_reset_total{instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum(rate(windows_tcp_connections_reset_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "resets /s",
           "refId": "C",
           "range": true
@@ -1894,7 +1918,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum by (process) (rate(windows_process_cpu_time_total{instance=~\"$instance\",process=~\"$process\"}[$__rate_interval])) / scalar(count(count by (core) (windows_cpu_time_total{instance=~\"$instance\"})))",
+          "expr": "100 * sum by (process) (rate(windows_process_cpu_time_total{environment=~\"$env\",instance=~\"$instance\",process=~\"$process\"}[$__rate_interval])) / scalar(count(count by (core) (windows_cpu_time_total{environment=~\"$env\",instance=~\"$instance\"})))",
           "legendFormat": "{{process}}",
           "refId": "A",
           "range": true
@@ -1953,7 +1977,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (process) (windows_process_working_set_private_bytes{instance=~\"$instance\",process=~\"$process\"})",
+          "expr": "sum by (process) (windows_process_working_set_private_bytes{environment=~\"$env\",instance=~\"$instance\",process=~\"$process\"})",
           "legendFormat": "{{process}}",
           "refId": "A",
           "range": true
@@ -2012,7 +2036,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (process) (rate(windows_process_io_bytes_total{instance=~\"$instance\",process=~\"$process\"}[$__rate_interval]))",
+          "expr": "sum by (process) (rate(windows_process_io_bytes_total{environment=~\"$env\",instance=~\"$instance\",process=~\"$process\"}[$__rate_interval]))",
           "legendFormat": "{{process}}",
           "refId": "A",
           "range": true
@@ -2067,7 +2091,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (process) (windows_process_handles{instance=~\"$instance\",process=~\"$process\"})",
+          "expr": "sum by (process) (windows_process_handles{environment=~\"$env\",instance=~\"$instance\",process=~\"$process\"})",
           "legendFormat": "{{process}}",
           "refId": "A",
           "range": true
@@ -2122,7 +2146,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (process) (windows_process_threads{instance=~\"$instance\",process=~\"$process\"})",
+          "expr": "sum by (process) (windows_process_threads{environment=~\"$env\",instance=~\"$instance\",process=~\"$process\"})",
           "legendFormat": "{{process}}",
           "refId": "A",
           "range": true
@@ -2190,7 +2214,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (site) (rate(windows_iis_requests_total{instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (site) (rate(windows_iis_requests_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{site}}",
           "refId": "A",
           "range": true
@@ -2245,7 +2269,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (site) (windows_iis_current_connections{instance=~\"$instance\"})",
+          "expr": "sum by (site) (windows_iis_current_connections{environment=~\"$env\",instance=~\"$instance\"})",
           "legendFormat": "{{site}}",
           "refId": "A",
           "range": true
@@ -2300,7 +2324,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (site) (rate(windows_iis_rejected_async_io_requests_total{instance=~\"$instance\"}[$__rate_interval]))",
+          "expr": "sum by (site) (rate(windows_iis_rejected_async_io_requests_total{environment=~\"$env\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{site}}",
           "refId": "A",
           "range": true

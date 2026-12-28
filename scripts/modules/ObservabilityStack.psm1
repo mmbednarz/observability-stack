@@ -404,6 +404,39 @@ function Stop-StackService {
     if ($svc.Status -ne 'Stopped') { throw "Service $Name did not stop after $Attempts attempts (status: $($svc.Status)). Last error: $err" }
 }
 
+function Restart-ServiceWithRetry {
+    <#
+        Restarts a service; a failed start is retried (the WEBCON Service can exceed the 30 s start limit of Windows on
+        the first starts). Dependent services running before the restart are started again (as Restart-Service -Force).
+        Throws when the service is not running after all attempts.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [int]$Attempts = 3,
+        [int]$TimeoutSeconds = 60,
+        [int]$RetryDelaySeconds = 10
+    )
+    $dependents = @(Get-Service -Name $Name -DependentServices | Where-Object { $_.Status -eq 'Running' } | ForEach-Object { $_.Name })
+    Stop-StackService -Name $Name
+    $err = $null
+    for ($i = 1; $i -le $Attempts; $i++) {
+        try { Start-Service -Name $Name -ErrorAction Stop } catch { $err = $_.Exception.Message }
+        $svc = Get-Service -Name $Name
+        # The start limit may pass while the service is still starting
+        if ($svc.Status -eq 'StartPending') { try { $svc.WaitForStatus('Running', [TimeSpan]::FromSeconds($TimeoutSeconds)) } catch { $err = $_.Exception.Message } }
+        $status = (Get-Service -Name $Name).Status
+        if ($status -eq 'Running') {
+            foreach ($d in $dependents) { Start-Service -Name $d -ErrorAction SilentlyContinue }
+            return
+        }
+        if ($i -lt $Attempts) {
+            Write-Warn "Starting $Name failed (attempt $i of $Attempts): $err - retrying in $RetryDelaySeconds s"
+            Start-Sleep -Seconds $RetryDelaySeconds
+        }
+    }
+    throw "Service $Name is not running after $Attempts start attempts (status: $status). Start it manually: Start-Service '$Name'. Last error: $err"
+}
+
 function Install-WinSWService {
     param(
         [Parameter(Mandatory)][string]$Id,
@@ -533,6 +566,17 @@ function New-MssqlExporterConnectionString {
     return "sqlserver://${user}:${pass}@${hostPort}${path}?database=master&encrypt=$enc&TrustServerCertificate=$trust&app+name=alloy-mssql-exporter"
 }
 
+function ConvertTo-TcpDataSource {
+    <#
+        Forces TCP in a .NET Data Source. The exporter and Grafana (go-mssqldb) connect only over TCP, while .NET uses
+        shared memory for local instances - without this the check passes for an address that they cannot reach
+        (e.g. .\SQLEXPRESS without SQL Browser).
+    #>
+    param([Parameter(Mandatory)][string]$Server)
+    if ($Server -match '^\s*(tcp|np|lpc|admin):') { return $Server.Trim() }
+    return "tcp:$($Server.Trim())"
+}
+
 function Invoke-SqlScalarQuery {
     param([Parameter(Mandatory)][System.Data.SqlClient.SqlConnection]$Connection, [Parameter(Mandatory)][string]$Query)
     $cmd = $Connection.CreateCommand()
@@ -559,7 +603,7 @@ function Test-SqlExporterPermissions {
     }
 
     $builder = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
-    $builder['Data Source'] = $Server
+    $builder['Data Source'] = ConvertTo-TcpDataSource $Server
     $builder['Initial Catalog'] = 'master'
     $builder['User ID'] = $Login
     $builder['Password'] = (ConvertFrom-SecureStringPlain $Password)
@@ -649,7 +693,7 @@ function Test-WebconSqlReaderPermissions {
     }
 
     $builder = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
-    $builder['Data Source'] = $Server
+    $builder['Data Source'] = ConvertTo-TcpDataSource $Server
     $builder['Initial Catalog'] = $Database
     $builder['User ID'] = $Login
     $builder['Password'] = $Password
@@ -689,6 +733,63 @@ function Test-WebconSqlReaderPermissions {
     return [pscustomobject]@{ Success = [bool]$success; Checks = $checks }
 }
 
+function Test-WebconMcpReaderPermissions {
+    <#
+        Checks the login of the 'WEBCON MCP SQL' data source (sql\grant-webcon-mcp-reader.sql): SELECT on sample configuration
+        and log tables, and NO access to the tables with credentials. Returns: Success, Checks.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Server,
+        [Parameter(Mandatory)][string]$Database,
+        [string]$ConfigDatabase,
+        [Parameter(Mandatory)][string]$Login,
+        [Parameter(Mandatory)][string]$Password,
+        [bool]$Encrypt = $true,
+        [bool]$TrustServerCertificate = $true
+    )
+    $checks = New-Object System.Collections.Generic.List[object]
+    $builder = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
+    $builder['Data Source'] = ConvertTo-TcpDataSource $Server
+    $builder['Initial Catalog'] = $Database
+    $builder['User ID'] = $Login
+    $builder['Password'] = $Password
+    $builder['Encrypt'] = $Encrypt
+    $builder['TrustServerCertificate'] = $TrustServerCertificate
+    $builder['Application Name'] = 'webcon-observability-check'
+    $builder['Connect Timeout'] = 15
+    $conn = New-Object System.Data.SqlClient.SqlConnection($builder.ConnectionString)
+    try {
+        try { $conn.Open() } catch {
+            $checks.Add([pscustomobject]@{ Check = "Connection (SQL login, database $Database)"; Ok = $false; Detail = $_.Exception.Message })
+            return [pscustomobject]@{ Success = $false; Checks = $checks }
+        }
+        $checks.Add([pscustomobject]@{ Check = "Connection (SQL login, database $Database)"; Ok = $true; Detail = '' })
+        $targets = @(
+            @{ Name = 'dbo.WFDefinitions (names of processes)'; Sql = 'SELECT TOP (1) DEF_ID, DEF_Name FROM dbo.WFDefinitions' }
+        )
+        if ($ConfigDatabase) {
+            $c = '[' + $ConfigDatabase.Replace(']', ']]') + ']'
+            $targets += @{ Name = "$ConfigDatabase.dbo.AdminWFEventLogs (logs)"; Sql = "SELECT TOP (1) WEL_ID, WEL_Name FROM $c.dbo.AdminWFEventLogs" }
+        }
+        foreach ($t in $targets) {
+            try { $null = Invoke-SqlScalarQuery $conn $t.Sql; $checks.Add([pscustomobject]@{ Check = "SELECT $($t.Name)"; Ok = $true; Detail = '' }) }
+            catch { $checks.Add([pscustomobject]@{ Check = "SELECT $($t.Name)"; Ok = $false; Detail = $_.Exception.Message }) }
+        }
+        # tables with credentials must be inaccessible (a permission error = OK; a missing table is not a leak either)
+        $denied = $true
+        foreach ($sql in 'SELECT TOP (1) 1 FROM dbo.WFDataConnections', 'SELECT TOP (1) WFS_ID FROM dbo.WFDataSources WHERE WFS_ConnectString IS NOT NULL') {
+            try { $null = Invoke-SqlScalarQuery $conn $sql; $denied = $false } catch { }
+        }
+        $wide = [int](Invoke-SqlScalarQuery $conn "SELECT IS_SRVROLEMEMBER('sysadmin') + ISNULL(IS_ROLEMEMBER('db_owner'), 0) + ISNULL(IS_ROLEMEMBER('db_datareader'), 0)")
+        if ($wide -gt 0 -or -not $denied) {
+            $checks.Add([pscustomobject]@{ Check = 'No access to credentials (least privilege)'; Ok = $false; Detail = 'The login can read tables with credentials or has sysadmin / db_owner / db_datareader. Use a login from sql\grant-webcon-mcp-reader.sql.' })
+        } else {
+            $checks.Add([pscustomobject]@{ Check = 'No access to credentials (least privilege)'; Ok = $true; Detail = '' })
+        }
+    } finally { $conn.Dispose() }
+    return [pscustomobject]@{ Success = (-not ($checks | Where-Object { -not $_.Ok })); Checks = $checks }
+}
+
 function ConvertFrom-MssqlConnectionUrl {
     <# Inverse of New-MssqlExporterConnectionString: sqlserver://login:password@host[:port][/instance]?... -> Server, Login, Password #>
     param([Parameter(Mandatory)][string]$ConnectionString)
@@ -714,6 +815,8 @@ $script:WebconDbMetricsColumns = [ordered]@{
     'WorkFlows'               = @('WF_ID', 'WF_WFDEFID')
     'WFDefinitions'           = @('DEF_ID', 'DEF_EnableTimeouts')
 }
+# Columns that do not exist in every supported WEBCON version (TIM_IsNightOnly: removed in 2027.1) - checked only when present
+$script:WebconDbMetricsOptionalColumns = @('TIM_IsNightOnly')
 
 function Test-WebconDbMetricsPermissions {
     <#
@@ -733,7 +836,7 @@ function Test-WebconDbMetricsPermissions {
         $checks.Add([pscustomobject]@{ Check = $Name; Ok = $Ok; Detail = $Detail })
     }
     $builder = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
-    $builder['Data Source'] = $Server
+    $builder['Data Source'] = ConvertTo-TcpDataSource $Server
     $builder['Initial Catalog'] = $Database
     $builder['User ID'] = $Login
     $builder['Password'] = $Password
@@ -753,6 +856,8 @@ function Test-WebconDbMetricsPermissions {
         foreach ($t in $script:WebconDbMetricsColumns.Keys) {
             $missing = @()
             foreach ($c in $script:WebconDbMetricsColumns[$t]) {
+                if ($script:WebconDbMetricsOptionalColumns -contains $c -and
+                    [string](Invoke-SqlScalarQuery $conn "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.$t') AND name = N'$c'") -eq '0') { continue }
                 $has = Invoke-SqlScalarQuery $conn "SELECT HAS_PERMS_BY_NAME(N'dbo.$t', N'OBJECT', N'SELECT', N'$c', N'COLUMN')"
                 if ([string]$has -ne '1') { $missing += $c }
             }
@@ -830,11 +935,11 @@ function Get-PortalUrlSuggestion {
 function Resolve-PortalProbeTarget {
     <#
         Portal /health probe target: local connection (127.0.0.1) to the port from the Portal address, Host: localhost
-        header, SNI and certificate verification for the host name from the Portal address, instance = Portal address.
+        header (the host name when IIS has only bindings with a host name on this port - it rejects localhost with 404), SNI and certificate verification for the host name from the Portal address, instance = Portal address.
         Empty -PortalUrl = address from IIS bindings with a host name (Get-PortalUrlSuggestion); only bindings without
         a host name = no target. When the site has no <scheme>:<port> binding from the address (e.g. TLS terminated on
         a load balancer) - the first http binding of the site, without certificate verification.
-        Returns: Target (Url, Address, ServerName, Site; $null = no probe), Messages (Level ok/info/warn, Text).
+        Returns: Target (Url, Address, ServerName, HostHeader, Site; $null = no probe), Messages (Level ok/info/warn, Text).
         Design: docs/projekt/projekt-sonda-portalu-adres.md
     #>
     param([string]$PortalUrl, [object[]]$Binding = @())
@@ -875,23 +980,158 @@ function Resolve-PortalProbeTarget {
     }
     $serverName = ''
     if ($scheme -eq 'https') { $serverName = $uri.Host }
-    $target = [pscustomobject]@{ Url = $url; Address = "$scheme`://127.0.0.1:$port/health"; ServerName = $serverName; Site = $site }
+    # Host: localhost by default (WEBCON 2026.2 answers /health anonymously only for localhost). When every binding on
+    # the probed port has a host name, HTTP.sys returns 404 for localhost - then the host name of the binding is used.
+    $hostHeader = 'localhost'
+    $onPort = @($Binding | Where-Object { $_.Protocol -eq $scheme -and $_.Port -eq $port })
+    if ($onPort.Count -and -not @($onPort | Where-Object { -not $_.Host -or $_.Host -eq 'localhost' }).Count) {
+        $hostHeader = [string]$onPort[0].Host
+        if (@($onPort | Where-Object { $_.Host -eq $uri.Host }).Count) { $hostHeader = $uri.Host }
+        $msgs.Add([pscustomobject]@{ Level = 'warn'; Text = "The IIS bindings on port $port have only host names - the probe sends Host: $hostHeader instead of localhost. WEBCON 2026.2 does not answer /health anonymously under a host name: add a binding for localhost if the probe reports the Portal as unavailable." })
+    }
+    $target = [pscustomobject]@{ Url = $url; Address = "$scheme`://127.0.0.1:$port/health"; ServerName = $serverName; HostHeader = $hostHeader; Site = $site }
     $siteText = ''
     if ($site) { $siteText = ", IIS site '$site'" }
     $msgs.Add([pscustomobject]@{ Level = 'ok'; Text = "Portal: $url ($source; probe $($target.Address)$siteText)" })
     return [pscustomobject]@{ Target = $target; Messages = $msgs.ToArray() }
 }
 
+# Telemetry forwarding to a secondary collector (docs/projekt/projekt-wspolistnienie.md) - shared by the stack and the agent.
+$script:ForwardHeadersFile = 'forward-otlp-headers.txt'
+
+function Test-ForwardOtlpEndpoint {
+    <# Throws when the -ForwardOtlpEndpoint address is invalid (scheme required: http = plain text, https = TLS). #>
+    param([Parameter(Mandatory)][string]$Endpoint)
+    $uri = $null
+    if ($Endpoint -notmatch '^https?://[^\s/"]+(:\d+)?(/[^\s"]*)?$' -or -not [Uri]::TryCreate($Endpoint, 'Absolute', [ref]$uri)) {
+        throw "-ForwardOtlpEndpoint: invalid address '$Endpoint' - use http://host:port (plain text) or https://host:port (TLS)."
+    }
+}
+
+function ConvertFrom-ForwardHeaderText {
+    <# Parses "Name=Value" lines (empty lines and # comments skipped). Returns an ordered dictionary; throws on an invalid line. #>
+    param([string]$Text)
+    $headers = [ordered]@{}
+    foreach ($line in ($Text -split "\r?\n")) {
+        $l = $line.Trim()
+        if (-not $l -or $l.StartsWith('#')) { continue }
+        $i = $l.IndexOf('=')
+        if ($i -lt 1) { throw "$($script:ForwardHeadersFile): invalid line (expected Name=Value): '$($l.Split('=')[0])...'" }
+        $name = $l.Substring(0, $i).Trim()
+        if ($name -notmatch '^[A-Za-z0-9!#$%&''*+.^_`|~-]+$') { throw "$($script:ForwardHeadersFile): invalid header name '$name'." }
+        $headers[$name] = $l.Substring($i + 1).Trim()
+    }
+    return $headers
+}
+
+function Set-ForwardHeaderSecret {
+    <#
+        Saves forwarding headers (-ForwardOtlpHeaders) to secrets\forward-otlp-headers.txt ("Name=Value" lines).
+        An empty dictionary removes the file.
+    #>
+    param([Parameter(Mandatory)][string]$SecretsDir, [System.Collections.IDictionary]$Headers)
+    $path = Join-Path $SecretsDir $script:ForwardHeadersFile
+    if (-not $Headers -or $Headers.Count -eq 0) {
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+        return
+    }
+    $lines = foreach ($k in $Headers.Keys) {
+        $v = [string]$Headers[$k]
+        if ($v -match '[\r\n]') { throw "-ForwardOtlpHeaders: the value of '$k' contains a line break." }
+        "$k=$v"
+    }
+    $text = $lines -join "`r`n"
+    $null = ConvertFrom-ForwardHeaderText -Text $text   # validates the names
+    Set-SecretFile -Path $path -Content $text
+}
+
+function New-ForwardConfig {
+    <#
+        Template variables and removed blocks for forwarding (config.alloy, FORWARD / FORWARD_<SIGNAL> blocks).
+        Header values stay in the secrets directory: one secret file per header (forward-otlp-header-<n>.txt, generated
+        from forward-otlp-headers.txt) read by local.file - config.alloy contains only the header names.
+        Returns @{ Vars = @{...}; RemoveBlocks = @(...); Summary = '...' }.
+    #>
+    param(
+        [string]$Endpoint,
+        [ValidateSet('grpc', 'http')][string]$Protocol = 'http',
+        [string[]]$Signals = @('traces', 'metrics', 'logs'),
+        [Parameter(Mandatory)][string]$SecretsDir
+    )
+    $vars = @{ FORWARD_EXPORTER = 'otlphttp'; FORWARD_CLIENT = ''; FORWARD_HEADER_FILES = '' }
+    # Per-header secret files from previous runs
+    Get-ChildItem -LiteralPath $SecretsDir -Filter 'forward-otlp-header-*.txt' -ErrorAction SilentlyContinue | Remove-Item -Force
+    $all = @('FORWARD', 'FORWARD_METRICS', 'FORWARD_LOGS', 'FORWARD_TRACES')
+    if (-not $Endpoint) { return @{ Vars = $vars; RemoveBlocks = $all; Summary = '' } }
+
+    Test-ForwardOtlpEndpoint -Endpoint $Endpoint
+    $Signals = @($Signals | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToLowerInvariant() } | Select-Object -Unique)
+    $remove = @()
+    foreach ($s in 'metrics', 'logs', 'traces') { if ($Signals -notcontains $s) { $remove += "FORWARD_$($s.ToUpperInvariant())" } }
+    if ($remove.Count -eq 3) { throw '-ForwardSignals: specify at least one of traces, metrics, logs.' }
+
+    $client = New-Object System.Collections.Generic.List[string]
+    if ($Protocol -eq 'grpc') {
+        # gRPC exporter: host:port; http:// = plain text, https:// = TLS
+        $vars.FORWARD_EXPORTER = 'otlp'
+        $hostPort = ($Endpoint -replace '^https?://', '').TrimEnd('/')
+        if ($hostPort -match '/') { throw "-ForwardOtlpEndpoint: gRPC address without a path expected (http://host:port), got '$Endpoint'." }
+        $client.Add("    endpoint = `"$hostPort`"")
+        if ($Endpoint -like 'http://*') { $client.Add('    tls {'); $client.Add('      insecure = true'); $client.Add('    }') }
+    } else {
+        # otlphttp: base address, the exporter appends /v1/traces, /v1/metrics, /v1/logs
+        $client.Add("    endpoint = `"$($Endpoint.TrimEnd('/'))`"")
+    }
+
+    $headerText = ''
+    $headersPath = Join-Path $SecretsDir $script:ForwardHeadersFile
+    if (Test-Path -LiteralPath $headersPath) { $headerText = [IO.File]::ReadAllText($headersPath) }
+    $headers = ConvertFrom-ForwardHeaderText -Text $headerText
+    $files = New-Object System.Collections.Generic.List[string]
+    if ($headers.Count -gt 0) {
+        # client.headers accepts only strings - secret values go through otelcol.auth.headers
+        $client.Add('    auth = otelcol.auth.headers.forward.handler')
+        $auth = New-Object System.Collections.Generic.List[string]
+        $auth.Add('')
+        $auth.Add('otelcol.auth.headers "forward" {')
+        $n = 1
+        foreach ($k in $headers.Keys) {
+            $secretPath = Join-Path $SecretsDir "forward-otlp-header-$n.txt"
+            Set-SecretFile -Path $secretPath -Content ([string]$headers[$k])
+            $auth.Add('  header {')
+            $auth.Add("    key   = `"$k`"")
+            $auth.Add("    value = local.file.forward_header_$n.content")
+            $auth.Add('  }')
+            $files.Add('')
+            $files.Add("local.file `"forward_header_$n`" {")
+            $files.Add("  filename  = `"$(ConvertTo-AlloyPath $secretPath)`"")
+            $files.Add('  is_secret = true')
+            $files.Add('}')
+            $n++
+        }
+        $auth.Add('}')
+        $files.InsertRange(0, $auth)
+    }
+    $vars.FORWARD_CLIENT = $client -join "`n"
+    $vars.FORWARD_HEADER_FILES = $files -join "`n"
+    $signalText = @('traces', 'metrics', 'logs' | Where-Object { $Signals -contains $_ }) -join ', '
+    $headerInfo = ''
+    if ($headers.Count -gt 0) { $headerInfo = "; headers: $(@($headers.Keys) -join ', ')" }
+    return @{ Vars = $vars; RemoveBlocks = $remove; Summary = "$Endpoint ($Protocol; $signalText$headerInfo)" }
+}
+
 function New-BlackboxConfig {
     <#
         Fragments of the BLACKBOX block in config.alloy: modules (YAML, indented under "modules:") and target blocks.
-        Portal (Resolve-PortalProbeTarget): local address, Host: localhost header, tls_config.server_name = host name
+        Portal (Resolve-PortalProbeTarget): local address, Host header (HostHeader), tls_config.server_name = host name
         from the Portal address, portal_url label -> instance (discovery.relabel); -ProbeUrl: http_2xx module.
     #>
     param([object]$PortalTarget, [string[]]$ProbeUrl = @())
     $modules = New-Object System.Collections.Generic.List[string]
     $targets = New-Object System.Collections.Generic.List[string]
     if ($PortalTarget) {
+        $hostHeader = 'localhost'
+        if ($PortalTarget.HostHeader) { $hostHeader = $PortalTarget.HostHeader }
         $tls = ''
         if ($PortalTarget.ServerName) {
             $tls = "`n      tls_config:`n        server_name: '$($PortalTarget.ServerName)'"
@@ -905,7 +1145,7 @@ function New-BlackboxConfig {
       valid_status_codes: [200]
       no_follow_redirects: true
       headers:
-        Host: localhost$tls
+        Host: $hostHeader$tls
       fail_if_body_not_matches_regexp:
         - '"status":"Healthy"'
 "@)
@@ -1078,14 +1318,150 @@ function Invoke-SqlBatches {
 function Set-SqlLogin {
     <# Creates a SQL login or sets its password (password from the agent bundle = single source of truth for the stack and the SQL host). #>
     param([Parameter(Mandatory)][string]$ConnectionString, [Parameter(Mandatory)][string]$Login, [Parameter(Mandatory)][string]$Password)
+    Invoke-SqlBatches -ConnectionString $ConnectionString -Sql (Get-SqlLoginScript -Login $Login -Password $Password)
+}
+
+function Get-SqlLoginScript {
+    <# T-SQL: creates a SQL login or sets its password (the same logic as Set-SqlLogin - also used in the script for a DBA). #>
+    param([Parameter(Mandatory)][string]$Login, [Parameter(Mandatory)][string]$Password)
     $l = $Login.Replace("'", "''")
     $q = '[' + $Login.Replace(']', ']]') + ']'
     $p = $Password.Replace("'", "''")
-    $sql = "IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'$l') " +
-           "CREATE LOGIN $q WITH PASSWORD = N'$p', CHECK_POLICY = ON, CHECK_EXPIRATION = OFF, DEFAULT_DATABASE = [master]; " +
-           "ELSE IF NOT EXISTS (SELECT 1 FROM sys.sql_logins WHERE name = N'$l' AND PWDCOMPARE(N'$p', password_hash) = 1) " +
-           "ALTER LOGIN $q WITH PASSWORD = N'$p';"   # re-run: no password change (password history with CHECK_POLICY)
-    Invoke-SqlBatches -ConnectionString $ConnectionString -Sql $sql
+    return ("IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'$l') " +
+            "CREATE LOGIN $q WITH PASSWORD = N'$p', CHECK_POLICY = ON, CHECK_EXPIRATION = OFF, DEFAULT_DATABASE = [master]; " +
+            "ELSE IF NOT EXISTS (SELECT 1 FROM sys.sql_logins WHERE name = N'$l' AND PWDCOMPARE(N'$p', password_hash) = 1) " +
+            "ALTER LOGIN $q WITH PASSWORD = N'$p';")   # re-run: no password change (password history with CHECK_POLICY)
+}
+
+function Set-SqlDeclare {
+    <# Replaces the value of a DECLARE @Variable ... = N'...' line in a sql\*.sql script (the scripts remain the single source of permissions). #>
+    param([Parameter(Mandatory)][string]$Sql, [Parameter(Mandatory)][string]$Variable, [Parameter(Mandatory)][string]$Value)
+    $v = $Value.Replace("'", "''")
+    return [regex]::Replace($Sql, "(DECLARE\s+@$Variable\s+[a-z]+(\(max\))?\s*=\s*N')[^']*(')", { param($m) $m.Groups[1].Value + $v + $m.Groups[3].Value })
+}
+
+function Get-SqlGrantScript {
+    <# Contents of sql\<Name>.sql with the login (and database) names substituted. #>
+    param([Parameter(Mandatory)][string]$SqlScriptRoot, [Parameter(Mandatory)][string]$Name,
+          [Parameter(Mandatory)][string]$Login, [string]$Databases)
+    $sql = [IO.File]::ReadAllText((Join-Path $SqlScriptRoot "$Name.sql"), [Text.Encoding]::UTF8)
+    $sql = Set-SqlDeclare -Sql $sql -Variable 'login' -Value $Login
+    if ($Databases) { $sql = Set-SqlDeclare -Sql $sql -Variable 'databases' -Value $Databases }
+    return $sql
+}
+
+function Test-SqlSysadmin {
+    <# $true when the account of the connection string (Windows authentication) is a sysadmin; $false when it is not or cannot connect. #>
+    param([Parameter(Mandatory)][string]$ConnectionString)
+    $conn = New-Object System.Data.SqlClient.SqlConnection($ConnectionString)
+    try {
+        $conn.Open()
+        return ([int](Invoke-SqlScalarQuery $conn "SELECT IS_SRVROLEMEMBER('sysadmin')") -eq 1)
+    } catch {
+        Write-Info "SQL connection: $($_.Exception.Message)"
+        return $false
+    } finally { $conn.Dispose() }
+}
+
+function Test-SqlDatabaseExists {
+    param([Parameter(Mandatory)][string]$ConnectionString, [Parameter(Mandatory)][string]$Database)
+    $conn = New-Object System.Data.SqlClient.SqlConnection($ConnectionString)
+    try {
+        $conn.Open()
+        $id = Invoke-SqlScalarQuery $conn "SELECT DB_ID(N'$($Database.Replace("'", "''"))')"
+        return ($null -ne $id -and $id -isnot [DBNull])
+    } finally { $conn.Dispose() }
+}
+
+function Get-ObservabilitySqlScript {
+    <# One T-SQL script for a DBA: logins + grants (the same as Initialize-ObservabilitySqlLogins would do). Contains passwords! #>
+    param(
+        [Parameter(Mandatory)][string]$SqlScriptRoot,
+        [string]$ExporterLogin, [string]$ExporterPassword,
+        [string]$ReaderLogin, [string]$ReaderPassword,
+        [string]$ContentDatabase, [switch]$WithDbMetrics,
+        [string]$McpLogin, [string]$McpPassword, [string]$ConfigDatabase
+    )
+    $parts = New-Object System.Collections.Generic.List[string]
+    $parts.Add("-- WEBCON observability stack: SQL logins and permissions (generated). Contains passwords - delete after running.`r`nUSE [master];`r`nGO")
+    if ($ExporterLogin) {
+        $parts.Add((Get-SqlLoginScript -Login $ExporterLogin -Password $ExporterPassword) + "`r`nGO")
+        $parts.Add((Get-SqlGrantScript -SqlScriptRoot $SqlScriptRoot -Name 'grant-sql-exporter-permissions' -Login $ExporterLogin))
+        if ($WithDbMetrics -and $ContentDatabase) {
+            $parts.Add((Get-SqlGrantScript -SqlScriptRoot $SqlScriptRoot -Name 'grant-webcon-db-metrics' -Login $ExporterLogin -Databases $ContentDatabase))
+        }
+    }
+    if ($ReaderLogin) {
+        $parts.Add((Get-SqlLoginScript -Login $ReaderLogin -Password $ReaderPassword) + "`r`nGO")
+        $parts.Add((Get-SqlGrantScript -SqlScriptRoot $SqlScriptRoot -Name 'grant-webcon-reader-permissions' -Login $ReaderLogin -Databases $ContentDatabase))
+    }
+    if ($McpLogin) {
+        $parts.Add((Get-SqlLoginScript -Login $McpLogin -Password $McpPassword) + "`r`nGO")
+        $parts.Add((Get-SqlGrantScript -SqlScriptRoot $SqlScriptRoot -Name 'grant-webcon-mcp-reader' -Login $McpLogin -Databases (@($ContentDatabase, $ConfigDatabase) -join ',')))
+    }
+    return ($parts -join "`r`n`r`n")
+}
+
+function Initialize-ObservabilitySqlLogins {
+    <#
+        Creates the SQL logins and grants the permissions (as a sysadmin, Windows authentication):
+        - exporter login (VIEW SERVER STATE, VIEW ANY DEFINITION) + optionally column-level SELECT for the content database metrics,
+        - reader login of the Grafana 'WEBCON SQL' data source (SELECT on 5 tables of the content database).
+        Idempotent. Used by the stack installer (-CreateSqlLogins) and by the agent on the SQL host.
+        Returns: ExporterOk, ReaderOk, DbMetricsOk, DatabaseFound.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$AdminConnectionString,
+        [Parameter(Mandatory)][string]$SqlScriptRoot,
+        [string]$ExporterLogin, [string]$ExporterPassword,
+        [string]$ReaderLogin, [string]$ReaderPassword,
+        [string]$ContentDatabase, [switch]$WithDbMetrics,
+        [string]$McpLogin, [string]$McpPassword, [string]$ConfigDatabase
+    )
+    $res = [pscustomobject]@{ ExporterOk = $false; ReaderOk = $false; DbMetricsOk = $false; DatabaseFound = $false; McpOk = $false }
+    if ($ContentDatabase -and ($ReaderLogin -or $WithDbMetrics)) {
+        $res.DatabaseFound = Test-SqlDatabaseExists -ConnectionString $AdminConnectionString -Database $ContentDatabase
+    }
+    if ($ExporterLogin) {
+        Set-SqlLogin -ConnectionString $AdminConnectionString -Login $ExporterLogin -Password $ExporterPassword
+        Invoke-SqlBatches -ConnectionString $AdminConnectionString -Sql (Get-SqlGrantScript -SqlScriptRoot $SqlScriptRoot -Name 'grant-sql-exporter-permissions' -Login $ExporterLogin)
+        Write-Ok "Login ${ExporterLogin}: VIEW SERVER STATE, VIEW ANY DEFINITION"
+        $res.ExporterOk = $true
+        if ($WithDbMetrics) {
+            if ($res.DatabaseFound) {
+                Invoke-SqlBatches -ConnectionString $AdminConnectionString -Sql (Get-SqlGrantScript -SqlScriptRoot $SqlScriptRoot -Name 'grant-webcon-db-metrics' -Login $ExporterLogin -Databases $ContentDatabase)
+                Write-Ok "Login ${ExporterLogin}: metrics from database $ContentDatabase (column-level SELECT)"
+                $res.DbMetricsOk = $true
+            } else {
+                Write-Warn "Database $ContentDatabase not found - WEBCON database metrics skipped."
+            }
+        }
+    }
+    if ($ReaderLogin) {
+        Set-SqlLogin -ConnectionString $AdminConnectionString -Login $ReaderLogin -Password $ReaderPassword
+        if ($res.DatabaseFound) {
+            Invoke-SqlBatches -ConnectionString $AdminConnectionString -Sql (Get-SqlGrantScript -SqlScriptRoot $SqlScriptRoot -Name 'grant-webcon-reader-permissions' -Login $ReaderLogin -Databases $ContentDatabase)
+            Write-Ok "Login ${ReaderLogin}: SELECT on 5 tables in $ContentDatabase"
+            $res.ReaderOk = $true
+        } else {
+            Write-Warn "Database $ContentDatabase not found - login $ReaderLogin has no permissions (the 'WEBCON SQL' data source will not work)."
+        }
+    }
+    if ($McpLogin) {
+        # the configuration database may be missing - then only the content database gets the permissions (the script skips what does not exist)
+        $dbs = @()
+        foreach ($d in $ContentDatabase, $ConfigDatabase) {
+            if (-not $d) { continue }
+            if (Test-SqlDatabaseExists -ConnectionString $AdminConnectionString -Database $d) { $dbs += $d } else { Write-Warn "Database $d not found - skipped for the MCP login." }
+        }
+        if ($dbs.Count -gt 0) {
+            Set-SqlLogin -ConnectionString $AdminConnectionString -Login $McpLogin -Password $McpPassword
+            Invoke-SqlBatches -ConnectionString $AdminConnectionString -Sql (Get-SqlGrantScript -SqlScriptRoot $SqlScriptRoot -Name 'grant-webcon-mcp-reader' -Login $McpLogin -Databases ($dbs -join ','))
+            Write-Ok "Login ${McpLogin}: configuration and logs (column-level SELECT) in $($dbs -join ', ')"
+            $res.McpOk = $true
+        }
+    }
+    return $res
 }
 
 # ---------------------------------------------------------------------
@@ -1100,9 +1476,9 @@ function Write-Utf8Bom {
 
 function New-AgentBundle {
     <#
-        Creates <Root>\agent-bundle (+ .zip): agent installer, module, Alloy templates, SQL scripts, Alloy/WinSW binaries
-        from the downloads directory, settings (agent-settings.json), SQL login passwords and 01-/02- scripts for the hosts.
-        Returns the bundle directory path.
+        Creates <Root>\agent-bundle\<environment> (+ <Root>\agent-bundle-<environment>.zip): agent installer, module, Alloy
+        templates, SQL scripts, Alloy/WinSW binaries from the downloads directory, settings (agent-settings.json), SQL login
+        passwords and 01-/02- scripts for the hosts. Returns the bundle directory path.
     #>
     param(
         [Parameter(Mandatory)]$Layout,
@@ -1114,9 +1490,11 @@ function New-AgentBundle {
         [string]$WebconHost,
         [string]$SqlHost
     )
-    $bundle = Join-Path $Layout.Root 'agent-bundle'
-    if (Test-Path -LiteralPath $bundle) { Remove-Item -LiteralPath $bundle -Recurse -Force }
     # The bundle contains SQL passwords - same ACL as the secrets directory
+    $bundleRoot = Join-Path $Layout.Root 'agent-bundle'
+    Protect-SecretsDirectory -Path $bundleRoot
+    $bundle = Join-Path $bundleRoot $Settings.EnvironmentName
+    if (Test-Path -LiteralPath $bundle) { Remove-Item -LiteralPath $bundle -Recurse -Force }
     Protect-SecretsDirectory -Path $bundle
 
     $files = @(
@@ -1166,7 +1544,7 @@ function New-AgentBundle {
     }
     $i = 1
     $readme = New-Object System.Collections.Generic.List[string]
-    $readme.Add('Agent bundle - WEBCON observability stack')
+    $readme.Add("Agent bundle - WEBCON observability stack, environment $($Settings.EnvironmentName)")
     $readme.Add("Generated: $($Settings.GeneratedAt) on $env:COMPUTERNAME; stack: $($Settings.CentralAddress); version $($Release.Version)")
     $readme.Add($script:Disclaimer)
     $readme.Add('')
@@ -1193,13 +1571,13 @@ function New-AgentBundle {
     $readme.Add("Required connectivity: host -> $($Settings.CentralAddress) TCP $($Settings.OtlpPort), $($Settings.ReceivePort)")
     $readme.Add("  (stack firewall allows: $($Settings.AgentAddress -join ', '))")
     if ($SqlHost -and $Settings.ReaderLogin) {
-        $readme.Add("Grafana -> $SqlHost TCP $($Settings.SqlPort) ('WEBCON SQL' data source; the SQL host script adds a firewall rule for $($Settings.CentralIPv4 -join ', '))")
+        $readme.Add("Grafana -> $SqlHost TCP $($Settings.SqlPort) ('WEBCON SQL - $($Settings.EnvironmentName)' data source; the SQL host script adds a firewall rule for $($Settings.CentralIPv4 -join ', '))")
     }
     $readme.Add('')
     $readme.Add('After installation the bundle can be deleted - to uninstall the agent: C:\Observability\app\Uninstall-ObservabilityAgent.ps1 [-RemoveFiles]')
     Write-Utf8NoBom -Path (Join-Path $bundle 'README.txt') -Content (($readme -join "`r`n") + "`r`n")
 
-    $zip = "$bundle.zip"
+    $zip = Join-Path $Layout.Root "agent-bundle-$($Settings.EnvironmentName).zip"
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
     $old = $ProgressPreference
     $ProgressPreference = 'SilentlyContinue'
@@ -1363,7 +1741,8 @@ function Assert-SafeRemoveRoot {
                "`nMove the repository outside $root and run again.")
     }
     $known = 'bin', 'config', 'data', 'logs', 'services', 'secrets', 'downloads', 'agent-bundle', 'agent-bundle.zip', 'app'
-    $unknown = @(Get-ChildItem -LiteralPath $root -Force | Where-Object { $known -notcontains $_.Name.ToLowerInvariant() } | ForEach-Object { $_.FullName })
+    $unknown = @(Get-ChildItem -LiteralPath $root -Force | Where-Object { $known -notcontains $_.Name.ToLowerInvariant() -and $_.Name -notlike 'agent-bundle-*.zip' } |
+        ForEach-Object { $_.FullName })
     if ($unknown.Count) {
         Write-Warn "The installation directory contains items that do not belong to the stack:`n      $($unknown -join "`n      ")"
         if (-not $Force) {
@@ -1478,8 +1857,9 @@ function Set-GrafanaServiceAccountToken {
 # Installation settings (without secrets)
 # ---------------------------------------------------------------------
 function Save-InstallSettings {
-    param([Parameter(Mandatory)]$Layout, [Parameter(Mandatory)][hashtable]$Settings)
-    $path = Join-Path $Layout.Config 'install-settings.json'
+    # FileName: agent-install-settings.json for the agent (Install-ObservabilityAgent.ps1)
+    param([Parameter(Mandatory)]$Layout, [Parameter(Mandatory)][hashtable]$Settings, [string]$FileName = 'install-settings.json')
+    $path = Join-Path $Layout.Config $FileName
     Write-Utf8NoBom -Path $path -Content ($Settings | ConvertTo-Json -Depth 5)
 }
 
@@ -1516,10 +1896,143 @@ function Get-LegacyInstallSettings {
 }
 
 function Get-InstallSettings {
-    param([Parameter(Mandatory)][string]$Root)
-    $path = Join-Path (Join-Path $Root 'config') 'install-settings.json'
+    param([Parameter(Mandatory)][string]$Root, [string]$FileName = 'install-settings.json')
+    $path = Join-Path (Join-Path $Root 'config') $FileName
     if (-not (Test-Path -LiteralPath $path)) { return $null }
     return (Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json)
+}
+
+# ---------------------------------------------------------------------
+# Environments (docs/projekt/projekt-wiele-srodowisk.md, E3)
+# Local mode = one environment (its settings are the top-level keys of install-settings.json);
+# remote mode = any number of environments, each with its own agents, bundle, secrets and data sources.
+# ---------------------------------------------------------------------
+$script:EnvironmentFields = @(
+    'WebconHost', 'SqlHost', 'SqlInstanceName', 'SqlPort', 'AgentAddress', 'PortalProbe', 'PortalUrl',
+    'WebconSqlServer', 'WebconContentDatabase', 'WebconDbMetrics', 'WebconSqlReaderLogin',
+    'McpConfigSql', 'WebconConfigDatabase', 'McpSqlReaderLogin'
+)
+function Get-EnvironmentField { return ,$script:EnvironmentFields }
+
+# Environment name: "environment" label, directory and data source uid (webcon-mcp-sql-<name> <= 40 characters)
+function Test-EnvironmentName { param([string]$Name) return ($Name -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,23}$') }
+
+function Get-StackEnvironment {
+    <#
+        Environments from install-settings.json as ordered hashtables (Name, Local + Get-EnvironmentField).
+        Format <= 0.13.0 (flat keys): one environment named EnvironmentName (COMPUTERNAME if missing), remote when
+        WebconHost / SqlHost is set. The fields of the local environment are copied from the top-level keys.
+    #>
+    param($Settings)
+    $list = New-Object System.Collections.Generic.List[object]
+    if (-not $Settings) { return ,($list.ToArray()) }
+    if ($Settings.PSObject.Properties['Environments']) {
+        $raw = @($Settings.Environments | Where-Object { $_ })
+    } else {
+        $flat = @{}
+        foreach ($k in 'EnvironmentName', 'WebconHost', 'SqlHost') { if ($Settings.PSObject.Properties[$k]) { $flat[$k] = $Settings.$k } }
+        $name = [string]$flat['EnvironmentName']
+        if (-not $name) { $name = $env:COMPUTERNAME }
+        $raw = @([pscustomobject]@{ Name = $name; Local = -not ($flat['WebconHost'] -or $flat['SqlHost']); Flat = $true })
+    }
+    foreach ($r in $raw) {
+        $e = [ordered]@{ Name = [string]$r.Name; Local = [bool]$r.Local }
+        $src = $r
+        if ($e.Local -or $r.PSObject.Properties['Flat']) { $src = $Settings }
+        foreach ($k in $script:EnvironmentFields) {
+            $e[$k] = $null
+            if ($src.PSObject.Properties[$k]) { $e[$k] = $src.$k }
+        }
+        $e.AgentAddress = @($e.AgentAddress | Where-Object { $_ })
+        $list.Add($e)
+    }
+    return ,($list.ToArray())
+}
+
+function Get-EnvironmentSecretsDir {
+    <# Secrets of an environment: remote = secrets\env\<name>, local = secrets (paths referenced by the local Alloy configuration). #>
+    param([Parameter(Mandatory)]$Layout, [Parameter(Mandatory)]$Environment)
+    if ($Environment.Local) { return $Layout.Secrets }
+    return (Join-Path (Join-Path $Layout.Secrets 'env') $Environment.Name)
+}
+
+function Get-WebconSqlDataSourceName {
+    <# Names and uids of the WEBCON SQL data sources of an environment (Kind: content / mcp). #>
+    param([Parameter(Mandatory)][string]$Environment, [ValidateSet('content', 'mcp')][string]$Kind = 'content')
+    $id = $Environment.Replace('.', '_')
+    if ($Kind -eq 'mcp') { return @{ Name = "WEBCON MCP SQL – $Environment"; Uid = "webcon-mcp-sql-$id" } }
+    return @{ Name = "WEBCON SQL – $Environment"; Uid = "webcon-sql-$id" }
+}
+
+function New-WebconSqlDataSourceYaml {
+    <#
+        Grafana data sources of the WEBCON databases (list items under "datasources:") and the deleteDatasources section.
+        DataSource: hashtables Kind (content / mcp), Environment, Server (SQL Server name as in -WebconSqlServer), Login,
+        Database, Encrypt, TlsSkipVerify, PasswordFile. Delete: names of data sources to remove (legacy, disabled, removed environments).
+        Returns @{ DataSources = <yaml>; Delete = <yaml> }.
+    #>
+    param([object[]]$DataSource = @(), [string[]]$Delete = @())
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($d in $DataSource) {
+        $n = Get-WebconSqlDataSourceName -Environment $d.Environment -Kind $d.Kind
+        # Grafana (go-mssqldb): host:port or host\instance; single-quoted YAML scalars (a backslash is not an escape)
+        $s = ConvertFrom-SqlServerName -Server $d.Server
+        $url = $s.Host
+        if ($s.Port) { $url = "$($s.Host):$($s.Port)" } elseif ($s.Instance) { $url = "$($s.Host)\$($s.Instance)" }
+        if ($d.Kind -eq 'mcp') {
+            $lines.Add("  # AI assistant (MCP query_sql), environment $($d.Environment): WEBCON configuration (names of processes, steps, paths,")
+            $lines.Add('  # actions, rules) and logs of the configuration database ([<configuration database>].dbo.AdminWFEventLogs).')
+            $lines.Add('  # Separate read-only login with column-level SELECT (sql/grant-webcon-mcp-reader.sql).')
+        } else {
+            $lines.Add("  # WEBCON content database of environment $($d.Environment) - current state (active tasks, path names) for the")
+            $lines.Add('  # WEBCON – Operations dashboard. Read-only login with SELECT on 5 tables (sql/grant-webcon-reader-permissions.sql).')
+        }
+        $lines.Add("  - name: $($n.Name)")
+        $lines.Add("    uid: $($n.Uid)")
+        $lines.Add('    type: mssql')
+        $lines.Add('    access: proxy')
+        $lines.Add("    url: '$($url.Replace("'", "''"))'")
+        $lines.Add("    user: '$(([string]$d.Login).Replace("'", "''"))'")
+        $lines.Add('    editable: false')
+        $lines.Add('    jsonData:')
+        $lines.Add("      database: '$(([string]$d.Database).Replace("'", "''"))'")
+        $lines.Add("      encrypt: `"$(([string][bool]$d.Encrypt).ToLowerInvariant())`"")
+        $lines.Add("      tlsSkipVerify: $(([string][bool]$d.TlsSkipVerify).ToLowerInvariant())")
+        $lines.Add('      maxOpenConns: 5')
+        $lines.Add('      maxIdleConns: 2')
+        $lines.Add('      connMaxLifetime: 14400')
+        $lines.Add('    secureJsonData:')
+        $lines.Add("      password: `$__file{$(ConvertTo-ForwardSlash $d.PasswordFile)}")
+    }
+    $del = ''
+    $names = @($Delete | Where-Object { $_ } | Select-Object -Unique)
+    if ($names.Count) {
+        $del = "deleteDatasources:`n" + (($names | ForEach-Object { "  - name: $_`n    orgId: 1" }) -join "`n")
+    }
+    return @{ DataSources = ($lines -join "`n"); Delete = $del }
+}
+
+function Remove-StaleAgentBundle {
+    <#
+        Removes agent bundles that do not belong to the given environments: the single bundle of versions <= 0.13.0
+        (agent-bundle\agent-settings.json, agent-bundle.zip) and agent-bundle\<name> / agent-bundle-<name>.zip of removed environments.
+    #>
+    param([Parameter(Mandatory)]$Layout, [string[]]$Keep = @())
+    $dir = Join-Path $Layout.Root 'agent-bundle'
+    if (Test-Path -LiteralPath (Join-Path $dir 'agent-settings.json')) {
+        Remove-Item -LiteralPath $dir -Recurse -Force
+        Write-Ok 'Removed the agent bundle of the previous version (one bundle per environment from now on).'
+    }
+    $legacyZip = Join-Path $Layout.Root 'agent-bundle.zip'
+    if (Test-Path -LiteralPath $legacyZip) { Remove-Item -LiteralPath $legacyZip -Force }
+    if (Test-Path -LiteralPath $dir) {
+        foreach ($d in (Get-ChildItem -LiteralPath $dir -Directory)) {
+            if ($Keep -notcontains $d.Name) { Remove-Item -LiteralPath $d.FullName -Recurse -Force; Write-Ok "Removed the agent bundle $($d.Name)" }
+        }
+    }
+    foreach ($z in (Get-ChildItem -LiteralPath $Layout.Root -Filter 'agent-bundle-*.zip' -File -ErrorAction SilentlyContinue)) {
+        if ($Keep -notcontains $z.BaseName.Substring('agent-bundle-'.Length)) { Remove-Item -LiteralPath $z.FullName -Force }
+    }
 }
 
 Export-ModuleMember -Function *

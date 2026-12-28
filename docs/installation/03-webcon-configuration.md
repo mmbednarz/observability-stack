@@ -4,11 +4,13 @@ WEBCON 2026.2+ has built-in OpenTelemetry support, but it does not send any data
 
 ## What the script changes
 
+Before the change, the script reports the telemetry already configured on the host: other exporters, `OTEL_*` variables that change the export, .NET profilers of APM agents ([details](10-coexistence.md#detecting-existing-telemetry)).
+
 1. In `C:\Program Files\WEBCON` and `C:\Program Files (x86)\WEBCON`, it finds the `appsettings.json` / `appsettings.Production.json` files with an `OpenTelemetry` section (usually the Portal and the Service). When a directory contains `appsettings.Production.json`, only that file is changed.
 2. In the `OpenTelemetry` section, it:
    - enables `Metrics`, `Tracing`, `Logs`,
    - sets the OTLP/HTTP exporter to `http://localhost:4318/v1/metrics|traces|logs`,
-   - disables other exporters in these sections (unless `-KeepOtherExporters` is specified),
+   - handles other enabled exporters (another monitoring system): asks whether to keep them (WEBCON then sends to both) or disable them; `-KeepOtherExporters` keeps them, `-KeepOtherExporters:$false` and `-Force` disable them – see [Coexistence with existing monitoring](10-coexistence.md),
    - enables SQL query tracing (`SqlTracing`) – short queries are then dropped by Alloy (by default < 1 s).
 3. It sets the `OTEL_*` environment variables (metric exemplars, span event limit) and the component marker `OTEL_RESOURCE_ATTRIBUTES=webcon.component=…` (other attributes in this variable are kept):
    - Service – in the Windows service registry key (`webcon.component=service`),
@@ -38,6 +40,8 @@ Before each change, it creates a backup copy of the file: `appsettings.Productio
 | `-RestartIis` | full `iisreset` instead of restarting only the application |
 | `-Force` | no confirmation prompt (automated scripts) |
 | `-DisableLogs` | do not send logs |
+| `-OtlpEndpoint <address>` | Alloy installed with another OTLP HTTP port (`-OtlpHttpPort`), e.g. `http://localhost:24318` |
+| `-KeepOtherExporters` | keep the exporters to another monitoring system without asking |
 
 The installer can run the script itself: `Install-ObservabilityStack.ps1 … -ConfigureWebcon`.
 

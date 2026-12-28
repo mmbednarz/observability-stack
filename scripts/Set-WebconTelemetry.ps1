@@ -8,8 +8,13 @@
       - Metrics / Tracing / Logs: Enabled = true
       - Exporters.<name> -> http://localhost:4318/v1/{metrics|traces|logs}, Protocol = http
         (names as in the WEBCON 2026 examples: Metrics/Tracing -> "Otlp", Logs -> "Loki"; to change: -*ExporterName)
-      - other exporters in these sections -> Enabled = false (unless -KeepOtherExporters)
+      - other enabled exporters in these sections (another monitoring system): the script asks whether to keep them
+        (WEBCON then sends to both) or disable them; -KeepOtherExporters keeps them, -KeepOtherExporters:$false or
+        -Force disables them (with a warning)
       - SqlTracing according to -SqlTracing
+    Before the change it reports existing telemetry: other exporters, OTEL_* variables that change the export
+    (OTEL_EXPORTER_OTLP_*, OTEL_SERVICE_NAME, OTEL_SDK_DISABLED, OTEL_*_EXPORTER) and .NET profilers of APM agents
+    (CORECLR_ENABLE_PROFILING / CORECLR_PROFILER) - these are not changed.
     Sets the OTEL_SPAN_EVENT_COUNT_LIMIT, OTEL_METRICS_EXEMPLAR_FILTER and OTEL_RESOURCE_ATTRIBUTES variables
     (component marker webcon.component = service / portal; existing attributes are preserved):
       - WEBCON Windows services (Service) - service registry key; only services whose exe is in the folder of a modified appsettings file are detected
@@ -32,6 +37,13 @@
     Threshold - SQL tracing enabled, Alloy drops short spans (threshold from the installation, default 1 s)
     All       - SQL tracing enabled, no filtering (installer threshold = 0)
     Off       - SQL tracing disabled in WEBCON
+
+.PARAMETER OtlpEndpoint
+    Alloy OTLP/HTTP address (default http://localhost:4318; another port when the stack was installed with -OtlpHttpPort).
+
+.PARAMETER KeepOtherExporters
+    Keep other enabled exporters (another monitoring system) - WEBCON sends to them and to the stack.
+    -KeepOtherExporters:$false disables them without asking.
 
 .EXAMPLE
     .\scripts\Set-WebconTelemetry.ps1 -WhatIf
@@ -145,9 +157,114 @@ if (-not $AppSettingsPath) {
     }
 }
 
+foreach ($file in $AppSettingsPath) { if (-not (Test-Path -LiteralPath $file)) { throw "File $file not found" } }
+$configDirs = @($AppSettingsPath | ForEach-Object { (Split-Path -Parent (Resolve-Path -LiteralPath $_).Path).TrimEnd('\') })
+
+# WEBCON services whose exe is in the folder of a modified appsettings file (e.g. the Service; excludes Search Service etc.)
+$serviceDirs = @()
+if (-not $WebconServiceName) {
+    $WebconServiceName = @(Get-CimInstance Win32_Service | Where-Object {
+        ($_.Name -like '*webcon*' -or $_.DisplayName -like '*WEBCON*') -and $_.Name -notlike 'obs-*' -and
+        $_.PathName -match '^"?([^"]+\.exe)' -and ($configDirs -contains (Split-Path -Parent $Matches[1]).TrimEnd('\'))
+    } | Select-Object -ExpandProperty Name)
+}
+foreach ($svc in $WebconServiceName) {
+    $img = (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$svc" -Name ImagePath -ErrorAction SilentlyContinue).ImagePath
+    if ($img -match '^"?([^"]+\.exe)') { $serviceDirs += (Split-Path -Parent $Matches[1]).TrimEnd('\') }
+}
+# Portal under IIS: web.config with <aspNetCore> in folders without a Windows service
+$webConfigs = @()
+foreach ($dir in ($configDirs | Where-Object { $serviceDirs -notcontains $_ })) {
+    $wc = Join-Path $dir 'web.config'
+    if (Test-Path -LiteralPath $wc) { $webConfigs += $wc }
+}
+
+# ---------------------------------------------------------------------
+# Existing telemetry (docs/projekt/projekt-wspolistnienie.md): exporters to other systems, OTEL_* variables, .NET APM profilers
+Write-Step 'Existing telemetry'
+$ourExporter = @{ Metrics = $MetricsExporterName; Tracing = $TracingExporterName; Logs = $LogsExporterName }
+$otherExporters = @()
+foreach ($file in $AppSettingsPath) {
+    try { $j = [IO.File]::ReadAllText($file, [Text.Encoding]::UTF8) | ConvertFrom-Json } catch { continue }   # error reported below
+    if (-not $j.PSObject.Properties['OpenTelemetry']) { continue }
+    foreach ($signal in 'Metrics', 'Tracing', 'Logs') {
+        $s = $j.OpenTelemetry.$signal
+        if (-not $s -or -not $s.PSObject.Properties['Exporters'] -or $s.Exporters -isnot [System.Management.Automation.PSCustomObject]) { continue }
+        foreach ($p in @($s.Exporters.PSObject.Properties)) {
+            if ($p.Value -isnot [System.Management.Automation.PSCustomObject] -or -not $p.Value.PSObject.Properties['Enabled'] -or -not $p.Value.Enabled) { continue }
+            $endpoint = ''
+            if ($p.Value.PSObject.Properties['Endpoint']) { $endpoint = [string]$p.Value.Endpoint }
+            if ($p.Name -eq $ourExporter[$signal]) {
+                # Our exporter name already sends elsewhere - that export is redirected to the stack
+                if ($endpoint -and -not $endpoint.StartsWith($OtlpEndpoint, [StringComparison]::OrdinalIgnoreCase)) {
+                    Write-Warn ("$(Split-Path -Leaf (Split-Path -Parent $file)): $signal exporter '$($p.Name)' sends to $endpoint - it will be redirected " +
+                                "to $OtlpEndpoint. To keep it, use another name for ours (-$($signal)ExporterName) with -KeepOtherExporters.")
+                }
+                continue
+            }
+            $otherExporters += "$(Split-Path -Leaf (Split-Path -Parent $file)): $signal exporter '$($p.Name)' -> $endpoint"
+        }
+    }
+}
+foreach ($e in $otherExporters) { Write-Info "  $e" }
+
+# OTEL_* variables and .NET profilers (APM agents): web.config, WEBCON service registry, machine environment
+$envSources = @()
+foreach ($wc in $webConfigs) {
+    try {
+        $x = New-Object System.Xml.XmlDocument
+        $x.Load($wc)
+        foreach ($n in @($x.SelectNodes('/configuration/system.webServer/aspNetCore/environmentVariables/environmentVariable'))) {
+            $envSources += [pscustomobject]@{ Source = $wc; Name = $n.GetAttribute('name'); Value = $n.GetAttribute('value') }
+        }
+    } catch { }
+}
+foreach ($svc in $WebconServiceName) {
+    $prop = Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$svc" -Name 'Environment' -ErrorAction SilentlyContinue
+    if ($prop) {
+        foreach ($line in @($prop.Environment)) {
+            if ($line -match '^([^=]+)=(.*)$') { $envSources += [pscustomobject]@{ Source = "service $svc"; Name = $Matches[1]; Value = $Matches[2] } }
+        }
+    }
+}
+$machineEnv = [Environment]::GetEnvironmentVariables('Machine')
+foreach ($k in $machineEnv.Keys) { $envSources += [pscustomobject]@{ Source = 'system environment'; Name = [string]$k; Value = [string]$machineEnv[$k] } }
+$envFindings = 0
+foreach ($v in $envSources) {
+    $effect = $null
+    if ($v.Name -like 'OTEL_EXPORTER_OTLP_*') {
+        $effect = 'may change the endpoint / protocol / headers of the WEBCON OTLP exporters - check that data reaches the stack (Test-ObservabilityStack.ps1)'
+    } elseif ($v.Name -eq 'OTEL_SERVICE_NAME') {
+        $effect = 'changes service.name - the stack assigns Portal / WebCon.WorkFlow by the webcon.component marker, the original name stays in webcon.service.name.original'
+    } elseif ($v.Name -eq 'OTEL_SDK_DISABLED' -and $v.Value -match '^(?i)true$') {
+        $effect = 'disables OpenTelemetry - WEBCON sends no telemetry'
+    } elseif ($v.Name -match '^OTEL_(TRACES|METRICS|LOGS)_EXPORTER$') {
+        $effect = 'may add or replace exporters configured in appsettings'
+    } elseif (($v.Name -eq 'CORECLR_ENABLE_PROFILING' -and $v.Value -eq '1') -or $v.Name -eq 'CORECLR_PROFILER') {
+        $effect = '.NET profiler (APM agent, e.g. Datadog / Dynatrace / New Relic) - works alongside the stack; adds its own overhead'
+    }
+    if ($effect) {
+        Write-Warn "$($v.Source): $($v.Name)=$($v.Value) - $effect"
+        $envFindings++
+    }
+}
+if (-not $otherExporters -and -not $envFindings) { Write-Ok 'No other exporters, OTEL_* variables or .NET profilers found.' }
+
+# Other enabled exporters: -KeepOtherExporters keeps them, -KeepOtherExporters:$false disables them;
+# otherwise ask (interactive) or disable with a warning (-Force)
+if ($otherExporters -and -not $PSBoundParameters.ContainsKey('KeepOtherExporters')) {
+    if ($Force -or $WhatIfPreference) {
+        Write-Warn 'Other exporters will be DISABLED (-Force) - WEBCON stops sending to those systems. To keep them: -KeepOtherExporters.'
+    } else {
+        $answer = Read-Host 'WEBCON already sends telemetry to the exporters listed above. Keep them (K) or disable them (D)? [K/D]'
+        if ($answer -match '^(?i)k') { $KeepOtherExporters = [switch]$true; Write-Ok 'Other exporters are kept (WEBCON sends to both).' }
+        elseif ($answer -match '^(?i)d') { Write-Warn 'Other exporters will be disabled.' }
+        else { Write-Warn 'Cancelled.'; return }
+    }
+}
+
 $stamp = Get-Date -Format 'yyyyMMddHHmmss'
 foreach ($file in $AppSettingsPath) {
-    if (-not (Test-Path -LiteralPath $file)) { throw "File $file not found" }
     Write-Step $file
     $bytes = [IO.File]::ReadAllBytes($file)
     $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
@@ -192,27 +309,11 @@ $envVars = [ordered]@{
     OTEL_SPAN_EVENT_COUNT_LIMIT  = '10240'
     OTEL_METRICS_EXEMPLAR_FILTER = 'trace_based'
 }
-$configDirs = @($AppSettingsPath | ForEach-Object { (Split-Path -Parent (Resolve-Path -LiteralPath $_).Path).TrimEnd('\') })
-
-# WEBCON services whose exe is in the folder of a modified appsettings file (e.g. the Service; excludes Search Service etc.)
-$serviceDirs = @()
-if (-not $WebconServiceName) {
-    $WebconServiceName = @(Get-CimInstance Win32_Service | Where-Object {
-        ($_.Name -like '*webcon*' -or $_.DisplayName -like '*WEBCON*') -and $_.Name -notlike 'obs-*' -and
-        $_.PathName -match '^"?([^"]+\.exe)' -and ($configDirs -contains (Split-Path -Parent $Matches[1]).TrimEnd('\'))
-    } | Select-Object -ExpandProperty Name)
-}
-foreach ($svc in $WebconServiceName) {
-    $img = (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$svc" -Name ImagePath -ErrorAction SilentlyContinue).ImagePath
-    if ($img -match '^"?([^"]+\.exe)') { $serviceDirs += (Split-Path -Parent $Matches[1]).TrimEnd('\') }
-}
 
 # Applications under IIS (ASP.NET Core Module): folders without a Windows service, with a web.config containing <aspNetCore>.
 # OTEL_* variables go to <environmentVariables>; saving web.config restarts the application (no iisreset).
 if (-not $SkipServiceEnvironment) {
-    foreach ($dir in ($configDirs | Where-Object { $serviceDirs -notcontains $_ })) {
-        $webConfig = Join-Path $dir 'web.config'
-        if (-not (Test-Path -LiteralPath $webConfig)) { continue }
+    foreach ($webConfig in $webConfigs) {
         $xml = New-Object System.Xml.XmlDocument
         $xml.PreserveWhitespace = $true
         $xml.Load($webConfig)
@@ -269,16 +370,19 @@ if (-not $SkipServiceEnvironment -and $WebconServiceName) {
 # ---------------------------------------------------------------------
 if (-not $NoRestart) {
     Write-Step 'Restart WEBCON'
+    $restartErrors = @()
     foreach ($svc in $WebconServiceName) {
         if ($PSCmdlet.ShouldProcess($svc, 'Restart-Service')) {
-            Restart-Service -Name $svc -Force
-            Write-Ok "Restarted $svc"
+            try { Restart-ServiceWithRetry -Name $svc; Write-Ok "Restarted $svc" }
+            catch { $restartErrors += $_.Exception.Message; Write-Warn $_.Exception.Message }
         }
     }
     if ($RestartIis -and $PSCmdlet.ShouldProcess('IIS', 'iisreset')) {
         & iisreset.exe | Out-Null
         Write-Ok 'iisreset completed'
     }
+    # Reported after the IIS restart, so that the Portal is not left with the old configuration
+    if ($restartErrors) { throw ($restartErrors -join ' ') }
 } else {
     Write-Warn 'Restart skipped - changes take effect after the Portal/Service is restarted.'
 }

@@ -16,6 +16,8 @@ Online: <https://mmbednarz.github.io/observability-stack/> (one copy per release
 | remove the stack | [Uninstall](installation/06-uninstall.md) |
 | something does not work | [Troubleshooting](installation/07-troubleshooting.md) |
 | open Grafana over HTTPS or connect an AI client (MCP) | [HTTPS and AI clients](installation/09-https-and-ai-clients.md) |
+| install next to existing monitoring (APM, own collector), forward telemetry, change Alloy ports | [Coexistence with existing monitoring](installation/10-coexistence.md) |
+| monitor several WEBCON environments (TEST, PROD) with one stack | [Multiple environments](installation/11-multiple-environments.md) |
 | start using the dashboards | [Grafana in 10 minutes](user-guide/01-grafana-in-10-minutes.md), then [Scenarios](user-guide/08-scenarios.md) |
 | understand an alert | [Alerts](user-guide/07-alerts.md) |
 
@@ -32,6 +34,8 @@ For the administrator / consultant installing the stack.
 7. [Troubleshooting](installation/07-troubleshooting.md)
 8. [Installer parameters](installation/08-installer-parameters.md)
 9. [HTTPS and AI clients (MCP)](installation/09-https-and-ai-clients.md)
+10. [Coexistence with existing monitoring](installation/10-coexistence.md)
+11. [Multiple environments](installation/11-multiple-environments.md)
 
 ## User guide
 
@@ -46,3 +50,4 @@ For people building WEBCON applications who want to understand where an applicat
 7. [Alerts](user-guide/07-alerts.md)
 8. [Scenarios – from symptom to cause](user-guide/08-scenarios.md)
 9. [WEBCON – Availability and backlog dashboard](user-guide/09-availability-and-backlog.md)
+10. [AI analysis guide](user-guide/10-ai-analysis.md) – for AI assistants using the MCP server: data sources, where each identifier lives, query recipes, pitfalls

@@ -14,7 +14,7 @@ The installer is **idempotent**: running it again on an installed stack upgrades
    C:\Observability\app\Test-ObservabilityStack.ps1
    ```
 
-The installer shows the version change (`Upgrading 0.12.1 -> 0.13.0`), keeps the settings and data, and replaces `C:\Observability\app` with the scripts of the new version. You can delete the old and the new package afterwards. The installed version is shown by the smoke test (the “Version” section).
+The installer shows the version change (`Upgrading 0.13.0 -> 0.14.0`), keeps the settings and data, and replaces `C:\Observability\app` with the scripts of the new version. You can delete the old and the new package afterwards. The installed version is shown by the smoke test (the “Version” section).
 
 **A version older** than the installed one – the installer stops (the configuration and alert rules of the newer version may not match the older one). Deliberate return to an older version: `-AllowDowngrade`.
 
@@ -25,11 +25,11 @@ The installer shows the version change (`Upgrading 0.12.1 -> 0.13.0`), keeps the
 
 All settings of the stack are kept (saved in `C:\Observability\config\install-settings.json`). Rule: **a parameter specified explicitly > the value from the previous installation > the default value**. An upgrade with `-NonInteractive` alone keeps the whole configuration:
 
-- SQL exporter instance and login (`-SqlServer`, `-SqlLogin`) + password; login, instance and database of the “WEBCON SQL” data source + password,
+- SQL exporter instance and login (`-SqlServer`, `-SqlLogin`) + password; login, instance and database of the *WEBCON SQL – <environment>* data source + password,
 - network access (`-GrafanaListenAll`, `-OtlpListenAll`) and the firewall rules,
-- retention (`-RetentionMetricsDays`, `-RetentionTracesDays`, `-RetentionLogsDays`), `-SqlSpanThresholdSeconds`, `-AlloyMemoryLimit`, `-EnvironmentName`, `-ServiceLogPath`, service name mapping, `-SkipCommunityDashboards`,
+- retention (`-RetentionMetricsDays`, `-RetentionTracesDays`, `-RetentionLogsDays`), `-SqlSpanThresholdSeconds`, `-AlloyMemoryLimit`, `-EnvironmentName`, `-StackEnvironmentName`, `-ServiceLogPath`, service name mapping, `-SkipCommunityDashboards`,
 - Portal probe (`-PortalProbe`, `-PortalUrl`, `-ProbeUrl`), database metrics (`-WebconDbMetrics`),
-- remote mode: hosts, instance, port, addresses, login passwords; the Grafana administrator password.
+- remote mode: all environments with their hosts, instance, port, addresses and login passwords ([Multiple environments](11-multiple-environments.md)); the Grafana administrator password.
 
 The installer lists the values different from the defaults that it took over, e.g. `Kept from the previous installation: -GrafanaListenAll, -RetentionMetricsDays 90`. The full list with the **Kept** column: [Installer parameters](08-installer-parameters.md).
 
@@ -58,15 +58,17 @@ Examples:
 | Goal | Command |
 |---|---|
 | add SQL metrics after an installation without SQL | `.\Install-ObservabilityStack.ps1 -SqlServer 'localhost,1433' -SqlLogin svc_obs_mssql_exporter` |
-| add the “WEBCON SQL” data source | `.\Install-ObservabilityStack.ps1 -WebconSqlReaderLogin svc_obs_grafana_reader` |
+| add the *WEBCON SQL – <environment>* data source | `.\Install-ObservabilityStack.ps1 -WebconSqlReaderLogin svc_obs_grafana_reader` |
 | change the SQL exporter login password | `.\Install-ObservabilityStack.ps1 -SqlServer 'localhost,1433' -SqlLogin svc_obs_mssql_exporter` (prompts for the password) |
 | disable SQL metrics | `.\Install-ObservabilityStack.ps1 -SqlServer ''` |
-| disable the “WEBCON SQL” data source | `.\Install-ObservabilityStack.ps1 -WebconSqlReaderLogin ''` |
+| disable the *WEBCON SQL – <environment>* data source | `.\Install-ObservabilityStack.ps1 -WebconSqlReaderLogin ''` |
 | Grafana accessible from the network | `.\Install-ObservabilityStack.ps1 -GrafanaListenAll` (adds a firewall rule for port 3000) |
 | Grafana accessible only locally again | `.\Install-ObservabilityStack.ps1 -GrafanaListenAll:$false` (removes the firewall rule) |
 | longer trace retention | `.\Install-ObservabilityStack.ps1 -RetentionTracesDays 14` |
 
 The other settings stay unchanged – specify only the parameter you change.
+
+**Several environments** (remote mode): the parameters of an environment (SQL data source, Portal probe, hosts) need `-EnvironmentName <name>`, e.g. `.\Install-ObservabilityStack.ps1 -EnvironmentName PROD -WebconSqlReaderLogin svc_obs_grafana_reader`; without it the installer updates only the stack and generates all agent bundles again. After an upgrade to a new version, install the agents of every environment from its new bundle (`agent-bundle-<environment>.zip`) – [Multiple environments](11-multiple-environments.md).
 
 Full list: [Installer parameters](08-installer-parameters.md).
 

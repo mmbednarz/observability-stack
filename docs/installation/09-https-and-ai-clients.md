@@ -82,11 +82,28 @@ Claude Desktop connects to remote servers added in the application settings (con
 
 The file is `%APPDATA%\Claude\claude_desktop_config.json`; backslashes in JSON paths are doubled. After saving it, quit Claude Desktop completely (also from the notification area) and start it again.
 
+## Instructions for the AI client
+
+Paste this into the instructions of the AI client (Claude Code: the project memory file; Claude Desktop: project instructions), so that the model starts from the description of the data instead of guessing:
+
+```text
+WEBCON performance data is available through the Grafana MCP server "grafana" (read-only).
+Before the first query read the dashboard with uid "webcon-ai-guide" (get_dashboard_by_uid):
+it describes the data sources, where each WEBCON identifier lives, query recipes and pitfalls.
+Resolve ids from traces (rule, action, path, process) to names with SQL on the data source "webcon-mcp-sql-<environment>"
+of the analysed environment, if present.
+Keep SQL queries small (TOP, narrow WHERE). Report numbers with the time range and the data source used.
+Grafana returns times in UTC - state the time zone. Data of other monitoring tools does not describe this environment.
+```
+
+The same text as a page: [AI analysis guide](../user-guide/10-ai-analysis.md).
+
 ## What the model sees
 
 - Read-only: metrics (PromQL), logs (LogQL), traces (TraceQL), dashboards, alert rules and their state, annotations. No tool creates or changes anything in Grafana.
 - Logs and traces contain user logins, request paths and other application data – they enter the context of the AI client and its provider. Give tokens only to people who may see this data.
-- `-McpSql` adds tools running SQL queries on SQL data sources such as *WEBCON SQL*. The query is written by the model and sent unchanged: the data source login must have read-only permissions on the minimum set of tables ([permissions](02-requirements-and-preparation.md#2-grafana-login-to-the-content-database--svc_obs_grafana_reader)), and expensive queries on a production database are possible. Enable it only for a database where this is acceptable.
+- `-McpSql` adds tools running SQL queries on SQL data sources such as *WEBCON SQL – <environment>*. The query is written by the model and sent unchanged: the data source login must have read-only permissions on the minimum set of tables ([permissions](02-requirements-and-preparation.md#2-grafana-login-to-the-content-database--svc_obs_grafana_reader)), and expensive queries on a production database are possible. Enable it only for a database where this is acceptable.
+- `-McpConfigSql` adds the data source *WEBCON MCP SQL – <environment>* (uid `webcon-mcp-sql-<environment>`, login `svc_obs_mcp_reader`): names of processes, steps, paths, actions and rules from the content database and the logs of the configuration database (`AdminWFEventLogs`, `AdminServiceLogs`, `AdminAPILogs`, `infrastructure.Logs`), see [permissions](02-requirements-and-preparation.md#4-ai-assistant-login-to-configuration-and-logs--svc_obs_mcp_reader). Message and exception texts, credentials and application data are not readable. Example questions: *which business rule is `webcon.rule.id` 123 and in which process?* – `SELECT BRD_ID, BRD_Name, BRD_DEFID FROM dbo.WFBusinessRuleDefinitions WHERE BRD_ID = 123`; *the last errors of the Service* – `SELECT TOP 20 WEL_ID, WEL_DateAndTime, WEL_Name FROM [<configuration database>].dbo.AdminWFEventLogs WHERE WEL_Level >= 2 ORDER BY WEL_ID DESC`. The log tables have no index on the date – filter by the id.
 - The firewall rule `Observability - HTTPS` is open for the Domain and Private profiles; restrict the source addresses if the stack machine is reachable from a wider network.
 
 ## Problems

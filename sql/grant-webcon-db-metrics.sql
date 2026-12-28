@@ -45,7 +45,9 @@ BEGIN
             N'GRANT SELECT (RAS_TimeLastFailure, RAS_TimeLastSuccess, RAS_ServiceName, RAS_Status, RAS_NextLaunch) ON dbo.WFRecurrentActionsStats TO ' + @u + N';' +
             -- webcon_db_timeouts_overdue
             N'GRANT SELECT (ETM_TIMID, ETM_ServiceName, ETM_Status, ETM_ExpireTime, ETM_OccurrenceErrorsCount, ETM_OccurrenceCount, ETM_LastAttemptTime, ETM_AttemptsNumber) ON dbo.WFElementTimeouts TO ' + @u + N';' +
-            N'GRANT SELECT (TIM_ID, TIM_STPID, TIM_IsNightOnly, TIM_RepeatCount) ON dbo.WFTimeouts TO ' + @u + N';' +
+            N'GRANT SELECT (TIM_ID, TIM_STPID, TIM_RepeatCount) ON dbo.WFTimeouts TO ' + @u + N';' +
+            -- column removed in WEBCON 2027.1 (EXEC: compiled only when the column exists)
+            N'IF COL_LENGTH(N''dbo.WFTimeouts'', N''TIM_IsNightOnly'') IS NOT NULL EXEC(N''GRANT SELECT (TIM_IsNightOnly) ON dbo.WFTimeouts TO ' + REPLACE(@u, '''', '''''') + N''');' +
             N'GRANT SELECT (STP_ID, STP_WFID) ON dbo.WFSteps TO ' + @u + N';' +
             N'GRANT SELECT (WF_ID, WF_WFDEFID) ON dbo.WorkFlows TO ' + @u + N';' +
             N'GRANT SELECT (DEF_ID, DEF_EnableTimeouts) ON dbo.WFDefinitions TO ' + @u + N';';

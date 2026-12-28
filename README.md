@@ -42,7 +42,7 @@ Requirements: Windows Server 2019+ / Windows 10+, administrator, internet access
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
-.\Install-ObservabilityStack.ps1 -SqlServer 'localhost,1433' -SqlLogin svc_obs_mssql_exporter   # or -SqlServer '' (without SQL)
+.\Install-ObservabilityStack.ps1 -EnvironmentName DEV -SqlServer 'localhost,1433' -SqlLogin svc_obs_mssql_exporter   # or -SqlServer '' (without SQL)
 C:\Observability\app\scripts\Set-WebconTelemetry.ps1    # enables WEBCON telemetry (restarts WEBCON)
 C:\Observability\app\Test-ObservabilityStack.ps1        # smoke test
 ```

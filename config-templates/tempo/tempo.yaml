@@ -51,7 +51,6 @@ metrics_generator:
   registry:
     external_labels:
       source: tempo
-      environment: "{{ENVIRONMENT}}"
   storage:
     path: {{DATA_FWD}}/tempo/generator/wal
     remote_write:
@@ -66,7 +65,8 @@ metrics_generator:
       # so other series do not multiply (~28 series per used action / path: 2 services × 14). On "workflow.execute"
       # Alloy renames webcon.path.id to webcon.workflow.path.id (otherwise 2× more series per path).
       # Business rules and data sources - TraceQL metrics.
-      dimensions: ["webcon.db.id", "webcon.service.role.name", "webcon.action.id", "webcon.action.name", "webcon.path.id"]
+      # environment: resource attribute set by Alloy (several WEBCON environments on one stack).
+      dimensions: ["environment", "webcon.db.id", "webcon.service.role.name", "webcon.action.id", "webcon.action.name", "webcon.path.id"]
       # Buckets chosen to match dashboard thresholds (p95 1/3 s, transitions 2/5 s) – 9 instead of the default 14 (powers of 2 from 2 ms),
       # 14 instead of 19 series per label combination (calls, size, count, sum, 10 × bucket). No distinction below 10 ms.
       histogram_buckets: [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15]

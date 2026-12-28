@@ -10,7 +10,7 @@
 [CmdletBinding()]
 param(
     [string]$Root = 'C:\Observability',
-    [string]$OtlpHttp = 'http://127.0.0.1:4318',
+    [string]$OtlpHttp,   # default: http://127.0.0.1:<OtlpHttpPort from install-settings.json, 4318>
     [int]$TimeoutSec = 60
 )
 
@@ -66,6 +66,13 @@ function Wait-Until([scriptblock]$Condition, [int]$Seconds) {
 # ---------------------------------------------------------------------
 Write-Step 'Version'
 $installed = Get-InstallSettings -Root $Root
+# Alloy ports (-OtlpHttpPort / -AlloyUiPort of the installer)
+$alloyUiPort = 12345
+if ($installed -and $installed.PSObject.Properties['AlloyUiPort'] -and $installed.AlloyUiPort) { $alloyUiPort = [int]$installed.AlloyUiPort }
+if (-not $OtlpHttp) {
+    $OtlpHttp = 'http://127.0.0.1:4318'
+    if ($installed -and $installed.PSObject.Properties['OtlpHttpPort'] -and $installed.OtlpHttpPort) { $OtlpHttp = "http://127.0.0.1:$([int]$installed.OtlpHttpPort)" }
+}
 $testRelease = $null
 try { $testRelease = Get-StackRelease -SourceRoot $PSScriptRoot } catch { }
 if ($installed -and $installed.StackVersion) {
@@ -105,7 +112,7 @@ $ready = [ordered]@{
     Prometheus = 'http://127.0.0.1:9090/-/ready'
     Loki       = 'http://127.0.0.1:3100/ready'
     Tempo      = 'http://127.0.0.1:3200/ready'
-    Alloy      = 'http://127.0.0.1:12345/-/ready'
+    Alloy      = "http://127.0.0.1:$alloyUiPort/-/ready"
     Grafana    = 'http://127.0.0.1:3000/api/health'
 }
 foreach ($k in $ready.Keys) {
@@ -323,47 +330,91 @@ foreach ($p in $probes) {
 }
 if (-not $probes.Count) { Write-Info 'Availability probes: none (Portal not detected in IIS, bindings without a host name and no -PortalUrl, -PortalProbe $false or remote mode without a WEBCON agent)' }
 
-# Grafana data source "WEBCON SQL" (WEBCON – Operations dashboard) - health check through the Grafana API
+# Grafana data sources "WEBCON SQL – <environment>" (WEBCON – Operations dashboard) and "WEBCON MCP SQL – <environment>"
+# (-McpConfigSql: configuration and logs for the AI assistant) - health check through the Grafana API
 $settings = Get-InstallSettings -Root $Root
-if ($settings -and $settings.WebconSqlReaderLogin) {
+$environments = Get-StackEnvironment -Settings $settings   # returns an array (return ,) - no @()
+$dataSources = @()
+foreach ($e in $environments) {
+    if ($e.WebconSqlReaderLogin -and ($e.Local -or $e.SqlHost)) {
+        $dataSources += @{ Ds = (Get-WebconSqlDataSourceName -Environment $e.Name -Kind content); Hint = 'sql\grant-webcon-reader-permissions.sql and the grafana-sql-reader.txt secret' }
+    }
+    if ($e.McpConfigSql -and $settings.EnableMcp -and $settings.McpSql -and ($e.Local -or $e.SqlHost)) {
+        $dataSources += @{ Ds = (Get-WebconSqlDataSourceName -Environment $e.Name -Kind mcp); Hint = 'sql\grant-webcon-mcp-reader.sql and the mcp-sql-reader.txt secret' }
+    }
+}
+if ($dataSources) {
     $adminPwd = $null
     try { $adminPwd = [IO.File]::ReadAllText((Join-Path $Root 'secrets\grafana-admin.txt'), [Text.Encoding]::UTF8) } catch { }
     if ($adminPwd) {
         $auth = 'Basic ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("admin:$adminPwd"))
-        try {
-            $h = Invoke-RestMethod 'http://127.0.0.1:3000/api/datasources/uid/webcon-sql/health' -Headers @{ Authorization = $auth } -TimeoutSec 20
-            if ($h.status -eq 'OK') { Write-Ok "Grafana: data source 'WEBCON SQL' responds" } else { Fail "Grafana: data source 'WEBCON SQL' - $($h.message)" }
-        } catch {
-            Fail "Grafana: data source 'WEBCON SQL' - $($_.Exception.Message) (check sql\grant-webcon-reader-permissions.sql and the grafana-sql-reader.txt secret)"
+        foreach ($d in $dataSources) {
+            $dsName = $d.Ds.Name
+            try {
+                $h = Invoke-RestMethod "http://127.0.0.1:3000/api/datasources/uid/$($d.Ds.Uid)/health" -Headers @{ Authorization = $auth } -TimeoutSec 20
+                if ($h.status -eq 'OK') { Write-Ok "Grafana: data source '$dsName' responds" } else { Fail "Grafana: data source '$dsName' - $($h.message)" }
+            } catch {
+                Fail "Grafana: data source '$dsName' - $($_.Exception.Message) (check $($d.Hint))"
+            }
         }
-    } else { Write-Info "Grafana: data source 'WEBCON SQL' not checked - no access to the admin password (run as administrator)" }
-} else { Write-Info "Grafana: data source 'WEBCON SQL' not configured" }
-
+    } else { Write-Info "Grafana: WEBCON SQL data sources not checked - no access to the admin password (run as administrator)" }
+} else { Write-Info "Grafana: WEBCON SQL data sources not configured" }
 # ---------------------------------------------------------------------
-# Remote mode: data from agents on WEBCON / SQL hosts (Install-ObservabilityAgent.ps1 from the agent-bundle package)
-if ($settings -and ($settings.WebconHost -or $settings.SqlHost)) {
+# Remote mode: data from agents on WEBCON / SQL hosts (Install-ObservabilityAgent.ps1 from the agent-bundle-<environment> package)
+$remoteEnvironments = @($environments | Where-Object { -not $_.Local -and ($_.WebconHost -or $_.SqlHost) })
+if ($remoteEnvironments) {
     Write-Step 'Remote agents'
-    $agentHostsUp = $true
-    foreach ($h in (@($settings.SqlHost, $settings.WebconHost) | Where-Object { $_ } | Select-Object -Unique)) {
-        $short = $h.Split('.')[0]
-        if ((Get-PromCount "windows_os_info{instance=~`"(?i)$short([.].*)?`"}").Count) { Write-Ok "$h - host metrics (windows_exporter)" }
-        else { $agentHostsUp = $false; Fail "$h - no host metrics: agent not installed or no connectivity (scripts in $Root\agent-bundle)" }
-    }
-    if ($settings.SqlHost -and -not $mssql.Count) { Fail "$($settings.SqlHost) - no mssql metrics (agent Sql role)" }
-    if ($settings.WebconHost) {
-        if ((Get-PromCount 'target_info{job=~"Portal|WebCon.WorkFlow"}').Count) { Write-Ok "$($settings.WebconHost) - WEBCON telemetry (Portal / Service)" }
-        else { Write-Warn "$($settings.WebconHost) - no WEBCON telemetry (Set-WebconTelemetry.ps1 in the Webcon role; metrics every 60 s)" }
-    }
-    $agentQuery = [Uri]::EscapeDataString('sum by (host_name) (count_over_time({service_name="obs-agent-test"}[7d]))')
+    # Agent test log (sent once at agent installation), per environment
+    $agentLogs = @{}
+    $agentLogError = $null
     try {
+        $agentQuery = [Uri]::EscapeDataString('sum by (environment, host_name) (count_over_time({service_name="obs-agent-test"}[7d]))')
         $r = Invoke-RestMethod "http://127.0.0.1:3100/loki/api/v1/query?query=$agentQuery" -TimeoutSec 10
-        $agentHosts = @($r.data.result | ForEach-Object { $_.metric.host_name })
-        if ($agentHosts.Count) { Write-Ok "Agent test log (OTLP through the agent) from: $($agentHosts -join ', ')" }
+        foreach ($s in @($r.data.result)) {
+            $envName = [string]$s.metric.environment
+            if (-not $agentLogs.ContainsKey($envName)) { $agentLogs[$envName] = @() }
+            $agentLogs[$envName] += [string]$s.metric.host_name
+        }
+    } catch { $agentLogError = $_.Exception.Message }
+    foreach ($e in $remoteEnvironments) {
+        $en = $e.Name
+        $hostsUp = $true
+        $envHosts = @(@($e.SqlHost, $e.WebconHost) | Where-Object { $_ } | Select-Object -Unique)
+        # -WebconHost / -SqlHost may be a DNS alias, while the agent reports the computer name (instance).
+        # Only agents of this environment set its label, so each alias needs one host not matched by name (which one is unknown
+        # with several aliases, so the message lists all of them).
+        $shortNames = @($envHosts | ForEach-Object { $_.Split('.')[0] })
+        $envSeries = Get-PromCount "count by (instance) (windows_os_info{environment=`"$en`"})"
+        $otherHosts = @($envSeries | ForEach-Object { [string]$_.metric.instance } | Where-Object { $shortNames -notcontains $_.Split('.')[0] })
+        $aliasIndex = 0
+        foreach ($h in $envHosts) {
+            $short = $h.Split('.')[0]
+            $hostSel = "instance=~`"(?i)$short([.].*)?`""
+            if ((Get-PromCount "windows_os_info{$hostSel,environment=`"$en`"}").Count) { Write-Ok "[$en] $h - host metrics (windows_exporter)" }
+            elseif ((Get-PromCount "windows_os_info{$hostSel}").Count) {
+                # Data from the host, but under another (or no) environment label - agent from an older bundle
+                $hostsUp = $false
+                Fail "[$en] $h - host metrics without environment=`"$en`": install the agent again from agent-bundle-$en.zip ($Root\agent-bundle\$en)"
+            } elseif ($aliasIndex -lt $otherHosts.Count) {
+                Write-Ok "[$en] $h - host metrics (windows_exporter) under a computer name different from the configured one (DNS alias); computers: $($otherHosts -join ', ')"
+                $aliasIndex++
+            } else { $hostsUp = $false; Fail "[$en] $h - no host metrics: agent not installed or no connectivity (scripts in $Root\agent-bundle\$en)" }
+        }
+        if ($e.SqlHost -and -not (Get-PromCount "up{job=`"integrations/mssql`",environment=`"$en`"}").Count) { Fail "[$en] $($e.SqlHost) - no mssql metrics (agent Sql role)" }
+        if ($e.WebconHost) {
+            if ((Get-PromCount "target_info{job=~`"Portal|WebCon.WorkFlow`",environment=`"$en`"}").Count) { Write-Ok "[$en] $($e.WebconHost) - WEBCON telemetry (Portal / Service)" }
+            else { Write-Warn "[$en] $($e.WebconHost) - no WEBCON telemetry (Set-WebconTelemetry.ps1 in the Webcon role; metrics every 60 s)" }
+        }
+        if ($agentLogError) { Fail "[$en] Loki: agent test log query - $agentLogError" }
+        elseif ($agentLogs.ContainsKey($en)) { Write-Ok "[$en] Agent test log (OTLP through the agent) from: $($agentLogs[$en] -join ', ')" }
         # The test log is a one-off signal sent when an agent is installed; after 7 days its absence is
         # expected, so it is only an error while host metrics are missing as well.
-        elseif ($agentHostsUp) { Write-Info 'No agent test log in the last 7 days (sent once at agent installation) - agent metrics are fresh, OK' }
-        else { Fail 'No agent test log (service_name="obs-agent-test") in the last 7 days' }
-    } catch { Fail "Loki: agent test log query - $($_.Exception.Message)" }
+        elseif ($hostsUp) { Write-Info "[$en] No agent test log in the last 7 days (sent once at agent installation) - agent metrics are fresh, OK" }
+        else { Fail "[$en] No agent test log (service_name=`"obs-agent-test`") in the last 7 days" }
+    }
+    # Scraped metrics without the environment label = agent from a bundle older than 0.14.0 (shown only with env = All)
+    $unlabeled = Get-PromCount 'count by (instance) (up{environment=""})'
+    if ($unlabeled.Count) { Write-Warn "Metrics without the environment label from: $(@($unlabeled | ForEach-Object { $_.metric.instance }) -join ', ') - install the agents again from the new bundles" }
 }
 
 # ---------------------------------------------------------------------

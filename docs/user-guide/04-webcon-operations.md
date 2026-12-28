@@ -11,11 +11,12 @@ Unlike “Performance” (current, technical diagnostics), this dashboard answer
 | Variable | Meaning |
 |---|---|
 | *Service* | `Portal`, `WebCon.WorkFlow` (Service) |
+| *Content database* | WEBCON SQL data source of the environment (content database) – panels with names of paths and tasks |
 | *Exclude ports* | ports excluded from the external API panels (default `4317|4318|8983` – WEBCON's own telemetry and Solr) |
 | *Exclude hosts* | excluded hosts (default `localhost` and the WEBCON host IP addresses set by the installer – Solr, Service modules) |
 | *WEBCON hosts* | names of WEBCON servers – Portal → Service calls are not “external” |
 
-Panels based on the content database (path names, tasks) require the **WEBCON SQL** data source – without it they show an error or only IDs ([installation](../installation/01-quick-start.md#step-3-run-the-installer), option c).
+Panels based on the content database (path names, tasks) require the **WEBCON SQL – <environment>** data source, selected with the *Content database* variable (data sources of the selected environment; with *All* in *Environment* – choose the environment here). Without the data source they show an error or only IDs ([installation](../installation/01-quick-start.md#step-3-run-the-installer), option c).
 
 ---
 

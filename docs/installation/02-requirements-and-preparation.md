@@ -27,6 +27,22 @@ The installer checks the ports before installation and prints the process that o
 
 SQL Server metrics and panels based on the WEBCON database are optional. **Two separate SQL logins** are needed (SQL authentication, not Windows):
 
+### SQL logins and permissions automatically
+
+Instead of the manual steps below, the installer can create both logins and grant the permissions itself. Run it as an account with the **sysadmin** role on the SQL Server (Windows authentication):
+
+```powershell
+.\Install-ObservabilityStack.ps1 -EnvironmentName DEV -SqlServer 'localhost,1433' -CreateSqlLogins -WebconDbMetrics $true -NonInteractive
+```
+
+- The passwords are generated and stored as secrets (`C:\Observability\secrets`) – no password prompts. Explicit `-SqlPassword` / `-WebconSqlReaderPassword` are used instead when given.
+- The permissions come from `sql\*.sql` – the same scripts as in the manual steps. The step is idempotent; run it again after a WEBCON upgrade to refresh the grants.
+- SQL Server Express on the same machine: add `-EnableSqlTcp` (enables TCP on port 1433 and **restarts the instance**) instead of the Configuration Manager steps below.
+- **No sysadmin?** The installer saves a script for the DBA (`C:\Observability\secrets\sql-for-dba.sql`, contains the passwords) and stops. After the DBA has run it, run the installer again with `-CreateSqlLogins`; it verifies the logins and deletes the script.
+- Only the SQL part, without installing the stack: `.\scripts\Initialize-SqlLogins.ps1` (`-PrintOnly` writes the T-SQL for a DBA).
+
+The manual steps below remain valid for environments where the DBA creates the logins.
+
 ### 1. Metrics exporter login – `svc_obs_mssql_exporter`
 
 Collects server metrics (load, waits, locks, I/O, memory). It needs only `VIEW SERVER STATE` and `VIEW ANY DEFINITION` – **without** access to WEBCON data and without `sysadmin`.
@@ -69,6 +85,16 @@ DECLARE @databases nvarchar(max) = N'WEBCON_Content';
 
 Missing permissions do not stop the installation – the installer prints a warning, and the metrics appear once the permissions are granted (without reinstalling). After a WEBCON upgrade, run the script again.
 
+### 4. AI assistant login to configuration and logs – `svc_obs_mcp_reader`
+
+Optional, for `-EnableMcp -McpSql -McpConfigSql`. The AI assistant (Grafana MCP, `query_sql`) can then translate the ids from traces into names (`webcon.rule.id`, `webcon.path.id`, `webcon.action.id`) and read the WEBCON logs. Script: `sql\grant-webcon-mcp-reader.sql` (a DBA, or the installer with `-CreateSqlLogins`).
+
+- **Content database**: column-level `SELECT` on the names and ids of applications, processes, workflows, steps, paths, form types, actions, business rules, automations, data sources, plugins and dictionaries (`Dic*`).
+- **Configuration database** (`-WebconConfigDatabase`, default `<content database>_Config`): the logs `AdminWFEventLogs`, `AdminServiceLogs`, `AdminAPILogs` and `infrastructure.Logs` (with `TraceId` / `SpanId`).
+- **Not granted**: bodies and settings of rules, actions and data sources (may contain credentials), connections, message and exception texts of the logs, user names and IP addresses, identity and licence tables, application data.
+- The log tables have no index on the date column – the assistant should filter by the id column (for example `WEL_ID > <last id>`).
+
+Tables and columns that do not exist in your WEBCON version are skipped. Run the script again after a WEBCON upgrade. Without `-CreateSqlLogins`: `scripts\Initialize-SqlLogins.ps1 -SqlServer <server> -ExporterLogin '' -ReaderLogin '' -McpConfigSql -ContentDatabase <name> [-PrintOnly]`. In remote mode the installer saves `secrets\sql-mcp-reader-for-dba.sql` (with the generated password) for a DBA.
 ### SQL Server Express – enabling TCP
 
 The exporter connects to SQL Server **over TCP only**. SQL Server Express has TCP and the SQL Browser service disabled by default, so the `localhost\SQLEXPRESS` address does not work. Enable TCP with a static port:
@@ -79,7 +105,7 @@ The exporter connects to SQL Server **over TCP only**. SQL Server Express has TC
 4. Restart the **SQL Server (SQLEXPRESS)** service – this drops connections, including WEBCON's.
 5. Check: `sqlcmd -S localhost,1433 -E -C -Q "SELECT @@VERSION"`.
 
-Windows Firewall rules are not needed when SQL and the stack are on the same machine. In the installer, specify `-SqlServer 'localhost,1433'`.
+Windows Firewall rules are not needed when SQL and the stack are on the same machine. In the installer, specify `-SqlServer 'localhost,1433'`. With `-EnableSqlTcp` the installer performs these steps itself and replaces a `server\instance` address with `localhost,<port>`.
 
 ## Before installation – checklist
 

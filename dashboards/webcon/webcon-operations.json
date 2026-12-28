@@ -20,21 +20,21 @@
     {
       "title": "WEBCON – Performance",
       "icon": "dashboard",
-      "url": "/d/webcon-performance?${__url_time_range}",
+      "url": "/d/webcon-performance?${__url_time_range}&${env:queryparam}",
       "type": "link",
       "targetBlank": false
     },
     {
       "title": "Windows – Host load",
       "icon": "dashboard",
-      "url": "/d/windows-host?${__url_time_range}",
+      "url": "/d/windows-host?${__url_time_range}&${env:queryparam}",
       "type": "link",
       "targetBlank": false
     },
     {
       "title": "SQL Server",
       "icon": "dashboard",
-      "url": "/d/sqlserver-webcon?${__url_time_range}",
+      "url": "/d/sqlserver-webcon?${__url_time_range}&${env:queryparam}",
       "type": "link",
       "targetBlank": false
     },
@@ -54,6 +54,42 @@
   "templating": {
     "list": [
       {
+        "name": "env",
+        "label": "Environment",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(up, environment)",
+          "refId": "env"
+        },
+        "definition": "label_values(up, environment)",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": false,
+        "allValue": ".*",
+        "sort": 1,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "description": "WEBCON environment (environment label). Select one environment - panels aggregate the selected data. \"All\" also includes data collected before the label was introduced."
+      },
+      {
+        "name": "sql_ds",
+        "label": "Content database",
+        "type": "datasource",
+        "query": "mssql",
+        "regex": "/^WEBCON SQL – ${env:regex}$/",
+        "refresh": 1,
+        "includeAll": false,
+        "multi": false,
+        "current": {},
+        "description": "WEBCON SQL data source of the selected environment (content database: path names, active tasks). With \"All\" - pick the environment here."
+      },
+      {
         "name": "job",
         "label": "Service",
         "type": "query",
@@ -63,9 +99,9 @@
         },
         "query": {
           "refId": "job",
-          "query": "label_values(target_info{job=~\"Portal|WebCon.WorkFlow\"},job)"
+          "query": "label_values(target_info{environment=~\"$env\",job=~\"Portal|WebCon.WorkFlow\"}, job)"
         },
-        "definition": "label_values(target_info{job=~\"Portal|WebCon.WorkFlow\"},job)",
+        "definition": "label_values(target_info{environment=~\"$env\",job=~\"Portal|WebCon.WorkFlow\"}, job)",
         "multi": true,
         "includeAll": true,
         "allValue": "Portal|WebCon.WorkFlow",
@@ -113,9 +149,9 @@
         },
         "query": {
           "refId": "self_host",
-          "query": "label_values(target_info{job=~\"Portal|WebCon.WorkFlow\"},host_name)"
+          "query": "label_values(target_info{environment=~\"$env\",job=~\"Portal|WebCon.WorkFlow\"}, host_name)"
         },
-        "definition": "label_values(target_info{job=~\"Portal|WebCon.WorkFlow\"},host_name)",
+        "definition": "label_values(target_info{environment=~\"$env\",job=~\"Portal|WebCon.WorkFlow\"}, host_name)",
         "multi": true,
         "includeAll": true,
         "current": {
@@ -175,7 +211,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "avg_over_time((100 * (1 - avg(rate(windows_cpu_time_total{mode=\"idle\"}[5m]))))[$__range:5m])",
+          "expr": "avg_over_time((100 * (1 - avg(rate(windows_cpu_time_total{environment=~\"$env\",mode=\"idle\"}[5m]))))[$__range:5m])",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -244,7 +280,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max_over_time((100 * (1 - avg(rate(windows_cpu_time_total{mode=\"idle\"}[5m]))))[$__range:5m])",
+          "expr": "max_over_time((100 * (1 - avg(rate(windows_cpu_time_total{environment=~\"$env\",mode=\"idle\"}[5m]))))[$__range:5m])",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -313,7 +349,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max_over_time((100 * (1 - windows_memory_available_bytes / windows_memory_physical_total_bytes))[$__range:5m])",
+          "expr": "max_over_time((100 * (1 - windows_memory_available_bytes{environment=~\"$env\"} / windows_memory_physical_total_bytes{environment=~\"$env\"}))[$__range:5m])",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -382,7 +418,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(100 * (1 - windows_logical_disk_free_bytes{volume!~\"HarddiskVolume.*\"} / windows_logical_disk_size_bytes{volume!~\"HarddiskVolume.*\"}))",
+          "expr": "max(100 * (1 - windows_logical_disk_free_bytes{environment=~\"$env\",volume!~\"HarddiskVolume.*\"} / windows_logical_disk_size_bytes{environment=~\"$env\",volume!~\"HarddiskVolume.*\"}))",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -451,7 +487,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "min(windows_logical_disk_free_bytes{volume!~\"HarddiskVolume.*\"})",
+          "expr": "min(windows_logical_disk_free_bytes{environment=~\"$env\",volume!~\"HarddiskVolume.*\"})",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -512,7 +548,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max_over_time((max((rate(windows_logical_disk_read_seconds_total{volume!~\"HarddiskVolume.*\"}[5m]) + rate(windows_logical_disk_write_seconds_total{volume!~\"HarddiskVolume.*\"}[5m])) / (rate(windows_logical_disk_reads_total{volume!~\"HarddiskVolume.*\"}[5m]) + rate(windows_logical_disk_writes_total{volume!~\"HarddiskVolume.*\"}[5m]) > 0)))[$__range:5m])",
+          "expr": "max_over_time((max((rate(windows_logical_disk_read_seconds_total{environment=~\"$env\",volume!~\"HarddiskVolume.*\"}[5m]) + rate(windows_logical_disk_write_seconds_total{environment=~\"$env\",volume!~\"HarddiskVolume.*\"}[5m])) / (rate(windows_logical_disk_reads_total{environment=~\"$env\",volume!~\"HarddiskVolume.*\"}[5m]) + rate(windows_logical_disk_writes_total{environment=~\"$env\",volume!~\"HarddiskVolume.*\"}[5m]) > 0)))[$__range:5m])",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -581,7 +617,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (1 - avg(rate(windows_cpu_time_total{mode=\"idle\"}[$__rate_interval])))",
+          "expr": "100 * (1 - avg(rate(windows_cpu_time_total{environment=~\"$env\",mode=\"idle\"}[$__rate_interval])))",
           "legendFormat": "CPU",
           "refId": "A",
           "range": true,
@@ -593,7 +629,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (1 - windows_memory_available_bytes / windows_memory_physical_total_bytes)",
+          "expr": "100 * (1 - windows_memory_available_bytes{environment=~\"$env\"} / windows_memory_physical_total_bytes{environment=~\"$env\"})",
           "legendFormat": "memory",
           "refId": "B",
           "range": true,
@@ -671,7 +707,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(webcon_portal_open_total{job=\"Portal\"}[$__range]))",
+          "expr": "sum(increase(webcon_portal_open_total{environment=~\"$env\",job=\"Portal\"}[$__range]))",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -735,7 +771,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(max by (instance) (increase(aspnetcore_authentication_sign_ins_total{job=\"Portal\"}[$__range])))",
+          "expr": "sum(max by (instance) (increase(aspnetcore_authentication_sign_ins_total{environment=~\"$env\",job=\"Portal\"}[$__range])))",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -799,7 +835,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "last_over_time(max(webcon_portal_request_user_unique_since_start{job=\"Portal\"})[$__range:5m])",
+          "expr": "last_over_time(max(webcon_portal_request_user_unique_since_start{environment=~\"$env\",job=\"Portal\"})[$__range:5m])",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -860,7 +896,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(webcon_portal_open_total{job=\"Portal\"}[$__interval] offset -$__interval))",
+          "expr": "sum(increase(webcon_portal_open_total{environment=~\"$env\",job=\"Portal\"}[$__interval] offset -$__interval))",
           "legendFormat": "home page opens",
           "refId": "A",
           "range": true,
@@ -872,7 +908,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(max by (instance) (increase(aspnetcore_authentication_sign_ins_total{job=\"Portal\"}[$__interval] offset -$__interval)))",
+          "expr": "sum(max by (instance) (increase(aspnetcore_authentication_sign_ins_total{environment=~\"$env\",job=\"Portal\"}[$__interval] offset -$__interval)))",
           "legendFormat": "sign-ins",
           "refId": "B",
           "range": true,
@@ -949,7 +985,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (webcon_action_id, webcon_action_name) (increase(traces_spanmetrics_calls_total{span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range]))",
+          "expr": "sum by (webcon_action_id, webcon_action_name) (increase(traces_spanmetrics_calls_total{environment=~\"$env\",span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range]))",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -961,7 +997,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (webcon_action_id, webcon_action_name) (increase(traces_spanmetrics_latency_sum{span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range])) / sum by (webcon_action_id, webcon_action_name) (increase(traces_spanmetrics_latency_count{span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range]))",
+          "expr": "sum by (webcon_action_id, webcon_action_name) (increase(traces_spanmetrics_latency_sum{environment=~\"$env\",span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range])) / sum by (webcon_action_id, webcon_action_name) (increase(traces_spanmetrics_latency_count{environment=~\"$env\",span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range]))",
           "legendFormat": "",
           "refId": "B",
           "instant": true,
@@ -973,7 +1009,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.5, sum by (webcon_action_id, webcon_action_name, le) (increase(traces_spanmetrics_latency_bucket{span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range])))",
+          "expr": "histogram_quantile(0.5, sum by (webcon_action_id, webcon_action_name, le) (increase(traces_spanmetrics_latency_bucket{environment=~\"$env\",span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range])))",
           "legendFormat": "",
           "refId": "C",
           "instant": true,
@@ -985,7 +1021,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (webcon_action_id, webcon_action_name, le) (increase(traces_spanmetrics_latency_bucket{span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range])))",
+          "expr": "histogram_quantile(0.95, sum by (webcon_action_id, webcon_action_name, le) (increase(traces_spanmetrics_latency_bucket{environment=~\"$env\",span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range])))",
           "legendFormat": "",
           "refId": "D",
           "instant": true,
@@ -998,7 +1034,7 @@
             "uid": "tempo"
           },
           "queryType": "traceql",
-          "query": "{ name = \"webcon.action.execute\" } | min_over_time(duration) by (span.webcon.action.id)",
+          "query": "{ resource.environment =~ \"$env\" && (name = \"webcon.action.execute\") } | min_over_time(duration) by (span.webcon.action.id)",
           "refId": "E",
           "metricsQueryType": "instant",
           "limit": 50,
@@ -1011,7 +1047,7 @@
             "uid": "tempo"
           },
           "queryType": "traceql",
-          "query": "{ name = \"webcon.action.execute\" } | max_over_time(duration) by (span.webcon.action.id, name)",
+          "query": "{ resource.environment =~ \"$env\" && (name = \"webcon.action.execute\") } | max_over_time(duration) by (span.webcon.action.id, name)",
           "refId": "F",
           "metricsQueryType": "instant",
           "limit": 50,
@@ -1296,7 +1332,7 @@
                 "id": "links",
                 "value": [
                   {
-                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22limit%22%3A50%2C%22query%22%3A%22%7B%20name%20%3D%20%5C%22webcon.action.execute%5C%22%20%26%26%20span.webcon.action.id%20%3D%20${__data.fields[\"Action ID\"]:percentencode}%20%7D%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22limit%22%3A50%2C%22query%22%3A%22%7B%20resource.environment%20%3D~%20%5C%22${env:regex}%5C%22%20%26%26%20name%20%3D%20%5C%22webcon.action.execute%5C%22%20%26%26%20span.webcon.action.id%20%3D%20${__data.fields[\"Action ID\"]:percentencode}%20%7D%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
                     "title": "Show traces"
                   }
                 ]
@@ -1342,7 +1378,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum by (webcon_action_id, webcon_action_name) (increase(traces_spanmetrics_latency_sum{span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__interval] offset -$__interval)) / sum by (webcon_action_id, webcon_action_name) (increase(traces_spanmetrics_latency_count{span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__interval] offset -$__interval))) and on (webcon_action_id) topk(10, sum by (webcon_action_id) (increase(traces_spanmetrics_latency_sum{span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range] @ end() offset -$__interval)) / sum by (webcon_action_id) (increase(traces_spanmetrics_latency_count{span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range] @ end() offset -$__interval)))",
+          "expr": "(sum by (webcon_action_id, webcon_action_name) (increase(traces_spanmetrics_latency_sum{environment=~\"$env\",span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__interval] offset -$__interval)) / sum by (webcon_action_id, webcon_action_name) (increase(traces_spanmetrics_latency_count{environment=~\"$env\",span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__interval] offset -$__interval))) and on (webcon_action_id) topk(10, sum by (webcon_action_id) (increase(traces_spanmetrics_latency_sum{environment=~\"$env\",span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range] @ end() offset -$__interval)) / sum by (webcon_action_id) (increase(traces_spanmetrics_latency_count{environment=~\"$env\",span_name=\"webcon.action.execute\",webcon_action_id!=\"\",service=~\"$job\"}[$__range] @ end() offset -$__interval)))",
           "legendFormat": "{{webcon_action_name}} ({{webcon_action_id}})",
           "refId": "A",
           "range": true,
@@ -1408,7 +1444,7 @@
     {
       "type": "table",
       "title": "Paths – top 10 by average transition time",
-      "description": "Span webcon.elements_management.path.transitions by path ID; path, step, workflow and process names from the content database (WEBCON SQL data source). Min and max – TraceQL metrics (traces, 8-day retention). Count, average, median, p95 – spanmetrics (histogram, values approximated to buckets). Median and p95 from the spanmetrics histogram (buckets = powers of 2) are approximate and may fall outside the Min–Max range (min/max are exact, from Tempo).",
+      "description": "Span webcon.elements_management.path.transitions by path ID; path, step, workflow and process names from the content database (WEBCON SQL data source of the environment, variable \"Content database\"). Min and max – TraceQL metrics (traces, 8-day retention). Count, average, median, p95 – spanmetrics (histogram, values approximated to buckets). Median and p95 from the spanmetrics histogram (buckets = powers of 2) are approximate and may fall outside the Min–Max range (min/max are exact, from Tempo).",
       "datasource": {
         "type": "datasource",
         "uid": "-- Mixed --"
@@ -1419,7 +1455,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (webcon_path_id) (increase(traces_spanmetrics_calls_total{span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range]))",
+          "expr": "sum by (webcon_path_id) (increase(traces_spanmetrics_calls_total{environment=~\"$env\",span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range]))",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -1431,7 +1467,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (webcon_path_id) (increase(traces_spanmetrics_latency_sum{span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range])) / sum by (webcon_path_id) (increase(traces_spanmetrics_latency_count{span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range]))",
+          "expr": "sum by (webcon_path_id) (increase(traces_spanmetrics_latency_sum{environment=~\"$env\",span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range])) / sum by (webcon_path_id) (increase(traces_spanmetrics_latency_count{environment=~\"$env\",span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range]))",
           "legendFormat": "",
           "refId": "B",
           "instant": true,
@@ -1443,7 +1479,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.5, sum by (webcon_path_id, le) (increase(traces_spanmetrics_latency_bucket{span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range])))",
+          "expr": "histogram_quantile(0.5, sum by (webcon_path_id, le) (increase(traces_spanmetrics_latency_bucket{environment=~\"$env\",span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range])))",
           "legendFormat": "",
           "refId": "C",
           "instant": true,
@@ -1455,7 +1491,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (webcon_path_id, le) (increase(traces_spanmetrics_latency_bucket{span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range])))",
+          "expr": "histogram_quantile(0.95, sum by (webcon_path_id, le) (increase(traces_spanmetrics_latency_bucket{environment=~\"$env\",span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range])))",
           "legendFormat": "",
           "refId": "D",
           "instant": true,
@@ -1468,7 +1504,7 @@
             "uid": "tempo"
           },
           "queryType": "traceql",
-          "query": "{ name = \"webcon.elements_management.path.transitions\" } | min_over_time(duration) by (span.webcon.path.id)",
+          "query": "{ resource.environment =~ \"$env\" && (name = \"webcon.elements_management.path.transitions\") } | min_over_time(duration) by (span.webcon.path.id)",
           "refId": "E",
           "metricsQueryType": "instant",
           "limit": 50,
@@ -1481,7 +1517,7 @@
             "uid": "tempo"
           },
           "queryType": "traceql",
-          "query": "{ name = \"webcon.elements_management.path.transitions\" } | max_over_time(duration) by (span.webcon.path.id, name)",
+          "query": "{ resource.environment =~ \"$env\" && (name = \"webcon.elements_management.path.transitions\") } | max_over_time(duration) by (span.webcon.path.id, name)",
           "refId": "F",
           "metricsQueryType": "instant",
           "limit": 50,
@@ -1491,7 +1527,7 @@
         {
           "datasource": {
             "type": "mssql",
-            "uid": "webcon-sql"
+            "uid": "${sql_ds}"
           },
           "refId": "G",
           "format": "table",
@@ -1783,7 +1819,7 @@
                 "id": "links",
                 "value": [
                   {
-                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22limit%22%3A50%2C%22query%22%3A%22%7B%20name%20%3D%20%5C%22webcon.elements_management.path.transitions%5C%22%20%26%26%20span.webcon.path.id%20%3D%20${__data.fields[\"Path ID\"]:percentencode}%20%7D%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22limit%22%3A50%2C%22query%22%3A%22%7B%20resource.environment%20%3D~%20%5C%22${env:regex}%5C%22%20%26%26%20name%20%3D%20%5C%22webcon.elements_management.path.transitions%5C%22%20%26%26%20span.webcon.path.id%20%3D%20${__data.fields[\"Path ID\"]:percentencode}%20%7D%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
                     "title": "Show traces"
                   }
                 ]
@@ -1829,7 +1865,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "(sum by (webcon_path_id) (increase(traces_spanmetrics_latency_sum{span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__interval] offset -$__interval)) / sum by (webcon_path_id) (increase(traces_spanmetrics_latency_count{span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__interval] offset -$__interval))) and on (webcon_path_id) topk(10, sum by (webcon_path_id) (increase(traces_spanmetrics_latency_sum{span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range] @ end() offset -$__interval)) / sum by (webcon_path_id) (increase(traces_spanmetrics_latency_count{span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range] @ end() offset -$__interval)))",
+          "expr": "(sum by (webcon_path_id) (increase(traces_spanmetrics_latency_sum{environment=~\"$env\",span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__interval] offset -$__interval)) / sum by (webcon_path_id) (increase(traces_spanmetrics_latency_count{environment=~\"$env\",span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__interval] offset -$__interval))) and on (webcon_path_id) topk(10, sum by (webcon_path_id) (increase(traces_spanmetrics_latency_sum{environment=~\"$env\",span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range] @ end() offset -$__interval)) / sum by (webcon_path_id) (increase(traces_spanmetrics_latency_count{environment=~\"$env\",span_name=\"webcon.elements_management.path.transitions\",webcon_path_id!=\"\",service=~\"$job\"}[$__range] @ end() offset -$__interval)))",
           "legendFormat": "path {{webcon_path_id}}",
           "refId": "A",
           "range": true,
@@ -1898,13 +1934,13 @@
       "description": "Current status from the content database (does not depend on the dashboard time range).",
       "datasource": {
         "type": "mssql",
-        "uid": "webcon-sql"
+        "uid": "${sql_ds}"
       },
       "targets": [
         {
           "datasource": {
             "type": "mssql",
-            "uid": "webcon-sql"
+            "uid": "${sql_ds}"
           },
           "refId": "A",
           "format": "table",
@@ -2001,13 +2037,13 @@
       "description": "Current status from ActiveTasks (not finished, not deleted). “Group” = tasks assigned to a group (TSK_ToGroup) – the login is then the group login.",
       "datasource": {
         "type": "mssql",
-        "uid": "webcon-sql"
+        "uid": "${sql_ds}"
       },
       "targets": [
         {
           "datasource": {
             "type": "mssql",
-            "uid": "webcon-sql"
+            "uid": "${sql_ds}"
           },
           "refId": "A",
           "format": "table",
@@ -2114,7 +2150,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\"))",
+          "expr": "sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{environment=~\"$env\",job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\"))",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -2126,7 +2162,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (server, le) (label_replace(label_join(increase(http_client_request_duration_seconds_bucket{job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")))",
+          "expr": "histogram_quantile(0.95, sum by (server, le) (label_replace(label_join(increase(http_client_request_duration_seconds_bucket{environment=~\"$env\",job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")))",
           "legendFormat": "",
           "refId": "B",
           "instant": true,
@@ -2138,7 +2174,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * (sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\",error_type!=\"\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")) or (0 * sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")))) / sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\"))",
+          "expr": "100 * (sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{environment=~\"$env\",job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\",error_type!=\"\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")) or (0 * sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{environment=~\"$env\",job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")))) / sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{environment=~\"$env\",job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\"))",
           "legendFormat": "",
           "refId": "C",
           "instant": true,
@@ -2150,7 +2186,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count by (server) (count by (server, job) (label_replace(label_join(increase(http_client_request_duration_seconds_count{job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")))",
+          "expr": "count by (server) (count by (server, job) (label_replace(label_join(increase(http_client_request_duration_seconds_count{environment=~\"$env\",job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")))",
           "legendFormat": "",
           "refId": "D",
           "instant": true,
@@ -2314,7 +2350,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (server, error_type) (label_replace(label_join(increase(http_client_request_duration_seconds_count{job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\",error_type!=\"\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")) > 0",
+          "expr": "sum by (server, error_type) (label_replace(label_join(increase(http_client_request_duration_seconds_count{environment=~\"$env\",job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\",error_type!=\"\"}[$__range]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")) > 0",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -2409,7 +2445,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__interval]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")) and on (server) topk(10, sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range] @ end()), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")))",
+          "expr": "sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{environment=~\"$env\",job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__interval]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")) and on (server) topk(10, sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{environment=~\"$env\",job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range] @ end()), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")))",
           "legendFormat": "{{server}}",
           "refId": "A",
           "range": true,
@@ -2477,7 +2513,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (server, error_type) (label_replace(label_join(increase(http_client_request_duration_seconds_count{job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\",error_type!=\"\"}[$__interval]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\"))",
+          "expr": "sum by (server, error_type) (label_replace(label_join(increase(http_client_request_duration_seconds_count{environment=~\"$env\",job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\",error_type!=\"\"}[$__interval]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\"))",
           "legendFormat": "{{server}} – {{error_type}}",
           "refId": "A",
           "range": true,
@@ -2545,7 +2581,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (server, le) (label_replace(label_join(increase(http_client_request_duration_seconds_bucket{job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__interval]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\"))) and on (server) topk(10, sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range] @ end()), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")))",
+          "expr": "histogram_quantile(0.95, sum by (server, le) (label_replace(label_join(increase(http_client_request_duration_seconds_bucket{environment=~\"$env\",job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__interval]), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\"))) and on (server) topk(10, sum by (server) (label_replace(label_join(increase(http_client_request_duration_seconds_count{environment=~\"$env\",job=~\"$job\",server_port!~\"$exclude_ports\",server_address!~\"(?i)($exclude_hosts|$self_host)\"}[$__range] @ end()), \"server\", \":\", \"server_address\", \"server_port\"), \"server\", \"$1\", \"server\", \"(.*):\")))",
           "legendFormat": "{{server}}",
           "refId": "A",
           "range": true,
@@ -2611,7 +2647,7 @@
             "uid": "tempo"
           },
           "queryType": "traceql",
-          "query": "{ name = \"webcon.data_source.data.load\" } | max_over_time(duration) by (span.webcon.data_source.id, span.webcon.data_source.type.name, instrumentation:name)",
+          "query": "{ resource.environment =~ \"$env\" && (name = \"webcon.data_source.data.load\") } | max_over_time(duration) by (span.webcon.data_source.id, span.webcon.data_source.type.name, instrumentation:name)",
           "refId": "A",
           "metricsQueryType": "instant",
           "limit": 50,
@@ -2624,7 +2660,7 @@
             "uid": "tempo"
           },
           "queryType": "traceql",
-          "query": "{ name = \"webcon.data_source.data.load\" } | count_over_time() by (span.webcon.data_source.id, span.webcon.data_source.type.name)",
+          "query": "{ resource.environment =~ \"$env\" && (name = \"webcon.data_source.data.load\") } | count_over_time() by (span.webcon.data_source.id, span.webcon.data_source.type.name)",
           "refId": "B",
           "metricsQueryType": "instant",
           "limit": 50,
@@ -2637,7 +2673,7 @@
             "uid": "tempo"
           },
           "queryType": "traceql",
-          "query": "{ name = \"webcon.data_source.data.load\" } | sum_over_time(duration) by (span.webcon.data_source.id, span.webcon.data_source.type.name, name)",
+          "query": "{ resource.environment =~ \"$env\" && (name = \"webcon.data_source.data.load\") } | sum_over_time(duration) by (span.webcon.data_source.id, span.webcon.data_source.type.name, name)",
           "refId": "C",
           "metricsQueryType": "instant",
           "limit": 50,
@@ -2862,11 +2898,11 @@
                 "id": "links",
                 "value": [
                   {
-                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22limit%22%3A50%2C%22query%22%3A%22%7B%20name%20%3D%20%5C%22webcon.data_source.data.load%5C%22%20%26%26%20span.webcon.data_source.id%20%3D%20${__data.fields[\"Data source ID\"]:percentencode}%20%26%26%20duration%20%3E%3D%20${__data.fields[\"Average\"].numeric}s%20%7D%22%2C%22tableType%22%3A%22spans%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22limit%22%3A50%2C%22query%22%3A%22%7B%20resource.environment%20%3D~%20%5C%22${env:regex}%5C%22%20%26%26%20name%20%3D%20%5C%22webcon.data_source.data.load%5C%22%20%26%26%20span.webcon.data_source.id%20%3D%20${__data.fields[\"Data source ID\"]:percentencode}%20%26%26%20duration%20%3E%3D%20${__data.fields[\"Average\"].numeric}s%20%7D%22%2C%22tableType%22%3A%22spans%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
                     "title": "Show spans slower than average"
                   },
                   {
-                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22limit%22%3A50%2C%22query%22%3A%22%7B%20name%20%3D%20%5C%22webcon.data_source.data.load%5C%22%20%26%26%20span.webcon.data_source.id%20%3D%20${__data.fields[\"Data source ID\"]:percentencode}%20%7D%22%2C%22tableType%22%3A%22spans%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%2C%22limit%22%3A50%2C%22query%22%3A%22%7B%20resource.environment%20%3D~%20%5C%22${env:regex}%5C%22%20%26%26%20name%20%3D%20%5C%22webcon.data_source.data.load%5C%22%20%26%26%20span.webcon.data_source.id%20%3D%20${__data.fields[\"Data source ID\"]:percentencode}%20%7D%22%2C%22tableType%22%3A%22spans%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
                     "title": "Show all spans"
                   }
                 ]
@@ -2923,7 +2959,7 @@
             "type": "loki"
           },
           "refId": "A",
-          "expr": "sum by (data_source_id, data_source, service_name) (count_over_time({service_name=~\"$job\"} | exception_message=~\"(?s)Error getting data for DataSource.*\" | scope_name!=\"Serilog.AspNetCore.RequestLoggingMiddleware\" | line_format \"{{.exception_message}}\" | regexp \"DataSource name: (?P<data_source>.*?) ID: (?P<data_source_id>[0-9]+)\" [$__range]))",
+          "expr": "sum by (data_source_id, data_source, service_name) (count_over_time({environment=~\"$env\",service_name=~\"$job\"} | exception_message=~\"(?s)Error getting data for DataSource.*\" | scope_name!=\"Serilog.AspNetCore.RequestLoggingMiddleware\" | line_format \"{{.exception_message}}\" | regexp \"DataSource name: (?P<data_source>.*?) ID: (?P<data_source_id>[0-9]+)\" [$__range]))",
           "queryType": "instant",
           "editorMode": "code"
         }
@@ -3028,7 +3064,7 @@
                 "value": [
                   {
                     "title": "Show logs",
-                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22queries%22%3A%5B%7B%22expr%22%3A%22%7Bservice_name%3D~%5C%22Portal%7CWebCon.WorkFlow%5C%22%7D%20%7C%20exception_message%3D~%5C%22%28%3Fs%29Error%20getting%20data%20for%20DataSource.%2A%20ID%3A%20${__data.fields[\"Data source ID\"]:percentencode}%5C%5C%5C%5Cb.%2A%5C%22%2C%22datasource%22%3A%7B%22uid%22%3A%22loki%22%2C%22type%22%3A%22loki%22%7D%2C%22refId%22%3A%22A%22%7D%5D%2C%22datasource%22%3A%22loki%22%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22queries%22%3A%5B%7B%22expr%22%3A%22%7Benvironment%3D~%5C%22${env:regex}%5C%22%2Cservice_name%3D~%5C%22Portal%7CWebCon.WorkFlow%5C%22%7D%20%7C%20exception_message%3D~%5C%22%28%3Fs%29Error%20getting%20data%20for%20DataSource.%2A%20ID%3A%20${__data.fields[\"Data source ID\"]:percentencode}%5C%5C%5C%5Cb.%2A%5C%22%2C%22datasource%22%3A%7B%22uid%22%3A%22loki%22%2C%22type%22%3A%22loki%22%7D%2C%22refId%22%3A%22A%22%7D%5D%2C%22datasource%22%3A%22loki%22%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"
                   }
                 ]
               }
@@ -3066,7 +3102,7 @@
             "type": "tempo"
           },
           "queryType": "traceql",
-          "query": "{ span.error.type != nil } < { name = \"webcon.action.execute\" } | count_over_time() by (span.webcon.action.id, span.webcon.action.name, resource.service.name)",
+          "query": "{ resource.environment =~ \"$env\" && (span.error.type != nil) } < { resource.environment =~ \"$env\" && (name = \"webcon.action.execute\") } | count_over_time() by (span.webcon.action.id, span.webcon.action.name, resource.service.name)",
           "refId": "A",
           "metricsQueryType": "instant",
           "limit": 50,
@@ -3221,7 +3257,7 @@
                 "value": [
                   {
                     "title": "Show traces",
-                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22queries%22%3A%5B%7B%22queryType%22%3A%22traceql%22%2C%22limit%22%3A50%2C%22datasource%22%3A%7B%22uid%22%3A%22tempo%22%2C%22type%22%3A%22tempo%22%7D%2C%22refId%22%3A%22A%22%2C%22query%22%3A%22%7B%20span.error.type%20%21%3D%20nil%20%7D%20%3C%20%7B%20name%20%3D%20%5C%22webcon.action.execute%5C%22%20%26%26%20span.webcon.action.id%20%3D%20${__data.fields[\"Action ID\"]:percentencode}%20%7D%22%7D%5D%2C%22datasource%22%3A%22tempo%22%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22queries%22%3A%5B%7B%22queryType%22%3A%22traceql%22%2C%22limit%22%3A50%2C%22datasource%22%3A%7B%22uid%22%3A%22tempo%22%2C%22type%22%3A%22tempo%22%7D%2C%22refId%22%3A%22A%22%2C%22query%22%3A%22%7B%20resource.environment%20%3D~%20%5C%22${env:regex}%5C%22%20%26%26%20span.error.type%20%21%3D%20nil%20%7D%20%3C%20%7B%20resource.environment%20%3D~%20%5C%22${env:regex}%5C%22%20%26%26%20name%20%3D%20%5C%22webcon.action.execute%5C%22%20%26%26%20span.webcon.action.id%20%3D%20${__data.fields[\"Action ID\"]:percentencode}%20%7D%22%7D%5D%2C%22datasource%22%3A%22tempo%22%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D"
                   }
                 ]
               }

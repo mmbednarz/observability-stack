@@ -15,10 +15,10 @@ logging {
 // ---------------------------------------------------------------------
 otelcol.receiver.otlp "webcon" {
   grpc {
-    endpoint = "{{OTLP_BIND}}:4317"
+    endpoint = "{{OTLP_BIND}}:{{OTLP_GRPC_PORT}}"
   }
   http {
-    endpoint = "{{OTLP_BIND}}:4318"
+    endpoint = "{{OTLP_BIND}}:{{OTLP_HTTP_PORT}}"
   }
   output {
     metrics = [otelcol.processor.memory_limiter.default.input]
@@ -30,12 +30,62 @@ otelcol.receiver.otlp "webcon" {
 otelcol.processor.memory_limiter "default" {
   check_interval = "1s"
   limit          = "{{ALLOY_MEMORY_LIMIT}}"
+  // FORWARD_*: copy of the raw WEBCON data for a secondary collector (-ForwardOtlpEndpoint) - before our filters
   output {
-    metrics = [otelcol.processor.transform.webcon_service_name.input]
-    logs    = [otelcol.processor.filter.webcon_log_duplicates.input]
-    traces  = [otelcol.processor.filter.sql_threshold.input]
+    metrics = [
+      otelcol.processor.transform.webcon_service_name.input,
+      // @@BEGIN FORWARD_METRICS
+      otelcol.processor.attributes.forward_secrets.input,
+      // @@END FORWARD_METRICS
+    ]
+    logs = [
+      otelcol.processor.filter.webcon_log_duplicates.input,
+      // @@BEGIN FORWARD_LOGS
+      otelcol.processor.attributes.forward_secrets.input,
+      // @@END FORWARD_LOGS
+    ]
+    traces = [
+      otelcol.processor.filter.sql_threshold.input,
+      // @@BEGIN FORWARD_TRACES
+      otelcol.processor.attributes.forward_secrets.input,
+      // @@END FORWARD_TRACES
+    ]
   }
 }
+
+// @@BEGIN FORWARD
+// ---------------------------------------------------------------------
+// Telemetry forwarding to a secondary collector (-ForwardOtlpEndpoint): WEBCON data as sent by WEBCON (original
+// service.name, all SQL spans), only without the database connection details. Own batch and sending queue -
+// when the secondary collector is down, its data is dropped after the queue fills up; the stack pipeline is not affected.
+// ---------------------------------------------------------------------
+otelcol.processor.attributes "forward_secrets" {
+  action {
+    key    = "webcon.db.cs"
+    action = "delete"
+  }
+  output {
+    metrics = [otelcol.processor.batch.forward.input]
+    logs    = [otelcol.processor.batch.forward.input]
+    traces  = [otelcol.processor.batch.forward.input]
+  }
+}
+
+otelcol.processor.batch "forward" {
+  output {
+    metrics = [otelcol.exporter.{{FORWARD_EXPORTER}}.forward.input]
+    logs    = [otelcol.exporter.{{FORWARD_EXPORTER}}.forward.input]
+    traces  = [otelcol.exporter.{{FORWARD_EXPORTER}}.forward.input]
+  }
+}
+
+otelcol.exporter.{{FORWARD_EXPORTER}} "forward" {
+  client {
+{{FORWARD_CLIENT}}
+  }
+}
+{{FORWARD_HEADER_FILES}}
+// @@END FORWARD
 
 // Dropping duplicate WEBCON logs (2026.2.5): every record also arrives with a resource that has no service name
 // (service.name = "unknown_service:WebCon.WorkFlow.Bootstrapper.exe" / "...ServiceModuleRunner.exe").
@@ -101,12 +151,16 @@ otelcol.processor.transform "webcon_cardinality" {
 // scripts\Set-WebconTelemetry.ps1 (OTEL_RESOURCE_ATTRIBUTES). Original name -> "webcon.service.name.original".
 // "unknown_service:*" records (duplicate logs, issue 02) are left unchanged. The processor is idempotent (agent + stack).
 // Without the marker: mapping by name (-WebconPortalServiceName / -WebconServiceServiceName of the stack installer).
-// Design: docs/projekt/projekt-nazwy-uslug-webcon.md
+// Environment: the "environment" resource attribute (Loki index label, TraceQL resource.environment, spanmetrics dimension)
+// is set by the Alloy closest to the source - the agent sets its own environment, the stack only fills it in when missing.
+// Metrics: otelcol.exporter.prometheus moves resource attributes only to target_info, so the label is copied to data points.
+// Design: docs/projekt/projekt-nazwy-uslug-webcon.md, docs/projekt/projekt-wiele-srodowisk.md
 otelcol.processor.transform "webcon_service_name" {
   error_mode = "ignore"
   metric_statements {
     context    = "resource"
     statements = [
+      "set(attributes[\"environment\"], \"{{ENVIRONMENT}}\") where attributes[\"environment\"] == nil",
       "set(attributes[\"webcon.service.name.original\"], attributes[\"service.name\"]) where attributes[\"webcon.component\"] != nil and attributes[\"webcon.service.name.original\"] == nil and not IsMatch(attributes[\"service.name\"], \"^unknown_service:\")",
       "set(attributes[\"service.name\"], \"Portal\") where attributes[\"webcon.component\"] == \"portal\" and not IsMatch(attributes[\"service.name\"], \"^unknown_service:\")",
       "set(attributes[\"service.name\"], \"WebCon.WorkFlow\") where attributes[\"webcon.component\"] == \"service\" and not IsMatch(attributes[\"service.name\"], \"^unknown_service:\")",
@@ -117,9 +171,16 @@ otelcol.processor.transform "webcon_service_name" {
       // @@END SERVICENAME_FALLBACK
     ]
   }
+  metric_statements {
+    context    = "datapoint"
+    statements = [
+      "set(attributes[\"environment\"], resource.attributes[\"environment\"])",
+    ]
+  }
   log_statements {
     context    = "resource"
     statements = [
+      "set(attributes[\"environment\"], \"{{ENVIRONMENT}}\") where attributes[\"environment\"] == nil",
       "set(attributes[\"webcon.service.name.original\"], attributes[\"service.name\"]) where attributes[\"webcon.component\"] != nil and attributes[\"webcon.service.name.original\"] == nil and not IsMatch(attributes[\"service.name\"], \"^unknown_service:\")",
       "set(attributes[\"service.name\"], \"Portal\") where attributes[\"webcon.component\"] == \"portal\" and not IsMatch(attributes[\"service.name\"], \"^unknown_service:\")",
       "set(attributes[\"service.name\"], \"WebCon.WorkFlow\") where attributes[\"webcon.component\"] == \"service\" and not IsMatch(attributes[\"service.name\"], \"^unknown_service:\")",
@@ -133,6 +194,7 @@ otelcol.processor.transform "webcon_service_name" {
   trace_statements {
     context    = "resource"
     statements = [
+      "set(attributes[\"environment\"], \"{{ENVIRONMENT}}\") where attributes[\"environment\"] == nil",
       "set(attributes[\"webcon.service.name.original\"], attributes[\"service.name\"]) where attributes[\"webcon.component\"] != nil and attributes[\"webcon.service.name.original\"] == nil and not IsMatch(attributes[\"service.name\"], \"^unknown_service:\")",
       "set(attributes[\"service.name\"], \"Portal\") where attributes[\"webcon.component\"] == \"portal\" and not IsMatch(attributes[\"service.name\"], \"^unknown_service:\")",
       "set(attributes[\"service.name\"], \"WebCon.WorkFlow\") where attributes[\"webcon.component\"] == \"service\" and not IsMatch(attributes[\"service.name\"], \"^unknown_service:\")",
@@ -217,6 +279,18 @@ prometheus.remote_write "default" {
   }
 }
 
+// "environment" label of metrics scraped by this Alloy (only when the series has none). Metrics received from agents
+// (prometheus.receive_http) and OTLP metrics (labeled in webcon_service_name) go to remote write directly.
+prometheus.relabel "environment" {
+  forward_to = [prometheus.remote_write.default.receiver]
+  rule {
+    source_labels = ["environment"]
+    regex         = ""
+    target_label  = "environment"
+    replacement   = "{{ENVIRONMENT}}"
+  }
+}
+
 // @@BEGIN RECEIVE
 // ---------------------------------------------------------------------
 // Remote write input from agents (WEBCON / SQL host metrics) - Prometheus stays on localhost
@@ -243,7 +317,7 @@ prometheus.exporter.windows "host" {
 
 prometheus.scrape "host" {
   targets         = prometheus.exporter.windows.host.targets
-  forward_to      = [prometheus.remote_write.default.receiver]
+  forward_to      = [prometheus.relabel.environment.receiver]
   job_name        = "integrations/windows"
   scrape_interval = "15s"
 }
@@ -270,7 +344,7 @@ prometheus.exporter.mssql "webcon" {
 
 prometheus.scrape "mssql" {
   targets         = prometheus.exporter.mssql.webcon.targets
-  forward_to      = [prometheus.remote_write.default.receiver]
+  forward_to      = [prometheus.relabel.environment.receiver]
   job_name        = "integrations/mssql"
   scrape_interval = "30s"
 }
@@ -304,7 +378,7 @@ discovery.relabel "mssql_webcon" {
 
 prometheus.scrape "mssql_webcon" {
   targets         = discovery.relabel.mssql_webcon.output
-  forward_to      = [prometheus.remote_write.default.receiver]
+  forward_to      = [prometheus.relabel.environment.receiver]
   job_name        = "integrations/mssql-webcon"
   scrape_interval = "60s"
   scrape_timeout  = "30s"
@@ -314,7 +388,7 @@ prometheus.scrape "mssql_webcon" {
 // @@BEGIN BLACKBOX
 // ---------------------------------------------------------------------
 // Availability: HTTP probes. WEBCON Portal - local connection (127.0.0.1, port from the Portal address), "Host: localhost"
-// header (WEBCON serves anonymous /health only for localhost), SNI / certificate verification for the host name from
+// header (host name when IIS has only bindings with a host name), SNI / certificate verification for the host name from
 // the Portal address (-PortalUrl or an IIS binding with a host name); instance = Portal address (portal_url label).
 // Additional addresses (-ProbeUrl) - http_2xx module, instance = address.
 // Design: docs/projekt/projekt-dostepnosc-i-metryki-bazy.md, docs/projekt/projekt-sonda-portalu-adres.md
@@ -357,7 +431,7 @@ discovery.relabel "blackbox" {
 
 prometheus.scrape "blackbox" {
   targets         = discovery.relabel.blackbox.output
-  forward_to      = [prometheus.remote_write.default.receiver]
+  forward_to      = [prometheus.relabel.environment.receiver]
   job_name        = "integrations/blackbox"
   scrape_interval = "30s"
   scrape_timeout  = "15s"
@@ -373,6 +447,7 @@ local.file_match "webcon_service" {
     "__path__"     = "{{SERVICE_LOG_GLOB}}",
     "job"          = "webcon/service",
     "service_name" = "webcon-service",
+    "environment"  = "{{ENVIRONMENT}}",
   }]
 }
 
@@ -417,10 +492,10 @@ prometheus.scrape "stack" {
     {"__address__" = "127.0.0.1:9090",  "job" = "observability/prometheus"},
     {"__address__" = "127.0.0.1:3100",  "job" = "observability/loki"},
     {"__address__" = "127.0.0.1:3200",  "job" = "observability/tempo"},
-    {"__address__" = "127.0.0.1:12345", "job" = "observability/alloy"},
+    {"__address__" = "127.0.0.1:{{ALLOY_UI_PORT}}", "job" = "observability/alloy"},
     {"__address__" = "127.0.0.1:3000",  "job" = "observability/grafana"},
   ]
-  forward_to      = [prometheus.remote_write.default.receiver]
+  forward_to      = [prometheus.relabel.environment.receiver]
   scrape_interval = "30s"
 }
 // @@END CENTRAL_SELF

@@ -31,7 +31,7 @@ Start with **WEBCON – Performance**; a guide from symptom to cause: [Scenarios
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
 │ Dashboards › webcon › WEBCON – Performance     [⏱ Last 6 hours ▾] [⟳ 1m ▾]  🔗 │  ← time range, refresh, links
-│ Service [All ▾]   Database (DB ID) [All ▾]                                       │  ← variables (filters)
+│ Environment [PROD ▾]   Service [All ▾]   Database (DB ID) [All ▾]                │  ← variables (filters)
 ├──────────────────────────────────────────────────────────────────────────────────┤
 │ ▾ Status                                                                         │  ← row (click to collapse/expand)
 │ ┌────────┐┌────────┐┌────────┐ ...                                               │
@@ -56,10 +56,12 @@ The drop-down lists below the title filter all panels at once, e.g.:
 
 | Dashboard | Variable | Meaning |
 |---|---|---|
+| all | **Environment** | WEBCON environment (e.g. `PROD`, `TEST`) when one stack monitors several; `observability` = the stack itself. Analytical dashboards (Performance, Operations, SQL Server, Host load): **one** environment – sums, percentiles and tables by ID are meaningful only within one environment. *Start* and *Availability and backlog*: several at once, tiles per environment. *All* includes data from before the environment label was introduced (metrics and logs) |
+| WEBCON – Operations | **Content database** | the *WEBCON SQL – <environment>* data source of the selected environment (path names, tasks) |
 | WEBCON – Performance / Operations | **Service** | `Portal` (web application), `WebCon.WorkFlow` (WEBCON WorkFlow Service), or both |
 | WEBCON – Performance | **Database (DB ID)** | WEBCON content database (installation with several content databases) |
 | Windows – Host load | **Host**, **Processes** | the server and the processes shown on the process charts |
-| SQL Server | **Databases** | databases on the per-database charts |
+| SQL Server | **Instance**, **Databases** | SQL Server instance (environments with several instances) and the databases on the per-database charts |
 
 ### Panels
 

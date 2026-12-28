@@ -38,6 +38,12 @@ limits_config:
   discover_log_levels: true
   ingestion_rate_mb: 16
   ingestion_burst_size_mb: 32
+  # OTLP: "environment" resource attribute (set by Alloy) as an index label - in addition to the default ones (service_name ...)
+  otlp_config:
+    resource_attributes:
+      attributes_config:
+        - action: index_label
+          attributes: [environment]
 
 compactor:
   working_directory: {{DATA_FWD}}/loki/compactor

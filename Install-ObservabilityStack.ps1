@@ -17,6 +17,21 @@
 .PARAMETER Root
     Installation directory (bin, config, data, logs, services, secrets).
 
+.PARAMETER EnvironmentName
+    WEBCON environment (value of the "environment" label, max. 24 characters: letters, digits, . _ -). Local mode: the name of
+    the WEBCON environment on this host (one; a new name renames it). Remote mode: the environment to add or update -
+    the environment parameters (-WebconHost, -SqlHost, -PortalUrl, -WebconContentDatabase, ...) apply to it, the other
+    environments stay unchanged. Omitted: the only environment; with several environments only the stack is updated
+    (all agent bundles are generated again).
+
+.PARAMETER StackEnvironmentName
+    "environment" label of the data of the stack itself (stack host, stack components) when there is no local environment
+    (default: observability).
+
+.PARAMETER RemoveEnvironment
+    Remote mode: removes the environment (agent bundle, secrets, data sources). Collected data stays until the retention ends.
+    Uninstall the agents on its hosts with Uninstall-ObservabilityAgent.ps1.
+
 .PARAMETER SqlServer
     SQL Server instance to monitor (e.g. "SQLDEV01", "SQLDEV01\BPS", "SQLDEV01,1433").
     Omitted = interactive prompt; empty = no SQL Server metrics.
@@ -109,6 +124,48 @@
     -EnableMcp: also SQL tools (list databases / tables, query_sql) for SQL data sources such as WEBCON SQL. The queries
     run with the data source login - use only with a read-only login. Omitted = previous value; disable with -McpSql:$false.
 
+.PARAMETER McpConfigSql
+    With -EnableMcp -McpSql: data source 'WEBCON MCP SQL' (uid webcon-mcp-sql) - read-only access of the AI assistant to the WEBCON
+    configuration (names of processes, steps, paths, actions, rules) and logs (configuration database), column-level SELECT without
+    credentials and message texts (sql\grant-webcon-mcp-reader.sql). With -CreateSqlLogins the installer creates the login itself
+    (svc_obs_mcp_reader), otherwise the script is run by a DBA. Omitted = previous value; disable with -McpConfigSql:$false.
+
+.PARAMETER WebconConfigDatabase
+    -McpConfigSql: WEBCON configuration database (the logs). Default: <content database>_Config.
+
+.PARAMETER McpSqlReaderLogin
+    -McpConfigSql: login of the data source (default svc_obs_mcp_reader). Password: -McpSqlReaderPassword, the existing secret
+    mcp-sql-reader.txt, or generated (-CreateSqlLogins / remote mode).
+
+.PARAMETER OtlpGrpcPort
+    Alloy OTLP gRPC port (default 4317). Change it when another collector (OpenTelemetry Collector, Alloy, an APM agent)
+    already uses the port on this host. Kept for the next runs.
+
+.PARAMETER OtlpHttpPort
+    Alloy OTLP HTTP port (default 4318) - WEBCON sends to it (scripts\Set-WebconTelemetry.ps1 -OtlpEndpoint http://localhost:<port>).
+    Kept for the next runs.
+
+.PARAMETER AlloyUiPort
+    Alloy UI and self-metrics port (default 12345, 127.0.0.1 only). Kept for the next runs.
+
+.PARAMETER ForwardOtlpEndpoint
+    Telemetry forwarding: address of a secondary collector (OpenTelemetry Collector, Alloy, an APM / observability platform)
+    that receives a copy of the WEBCON telemetry - as sent by WEBCON (original service names, all SQL spans), without
+    the database connection details. http://host:port = plain text, https://host:port = TLS. In remote mode the copy is
+    sent by the agent on the WEBCON host. Omitted = previous value; '' = forwarding disabled.
+
+.PARAMETER ForwardOtlpProtocol
+    Forwarding protocol: http (OTLP/HTTP, default; the address is the base URL, /v1/<signal> is appended) or grpc.
+    Omitted = previous value.
+
+.PARAMETER ForwardSignals
+    Forwarded signals: traces, metrics, logs (default: all). Omitted = previous value.
+
+.PARAMETER ForwardOtlpHeaders
+    Forwarding headers (e.g. an API key): @{ 'Authorization' = 'Bearer ...' }. Saved only in
+    secrets\forward-otlp-headers.txt (Name=Value lines - the file can also be edited directly); @{} removes the headers.
+    Omitted = the file stays unchanged.
+
 .PARAMETER AllowDowngrade
     Allows installing a version older than the installed one (configuration and alert rules of the newer version may not match
     the older one). Without this switch, a downgrade stops the installation.
@@ -117,7 +174,7 @@
     After installation, runs scripts\Set-WebconTelemetry.ps1 (OpenTelemetry configuration in WEBCON appsettings).
 
 .PARAMETER WebconHost
-    Remote mode: the WEBCON host (Portal + Service). The installer generates an agent bundle (C:\Observability\agent-bundle + .zip)
+    Remote mode: the WEBCON host (Portal + Service) of the environment -EnvironmentName. The installer generates an agent bundle per environment (C:\Observability\agent-bundle\<environment> + agent-bundle-<environment>.zip)
     with scripts to run on the target hosts. Omitted = keep the previous configuration; empty = no host.
 
 .PARAMETER SqlHost
@@ -134,17 +191,22 @@
     Address of this VM as seen from the agent hosts. Defaults to the FQDN.
 
 .PARAMETER AgentAddress
-    IP addresses of the agent hosts allowed in the firewall (OTLP 4317/4318, remote write 9999). Defaults to DNS of -WebconHost / -SqlHost.
+    IP addresses of the agent hosts allowed in the firewall (OTLP -OtlpGrpcPort / -OtlpHttpPort, remote write 9999). Defaults to DNS of -WebconHost / -SqlHost.
 
 .EXAMPLE
-    .\Install-ObservabilityStack.ps1 -SqlServer 'SQLDEV01' -SqlLogin 'svc_obs_mssql_exporter' -ServiceLogPath 'C:\Program Files\WEBCON\WEBCON BPS WorkFlow Service\Logs\*.log'
+    .\Install-ObservabilityStack.ps1 -EnvironmentName DEV -SqlServer 'SQLDEV01' -SqlLogin 'svc_obs_mssql_exporter' -ServiceLogPath 'C:\Program Files\WEBCON\WEBCON BPS WorkFlow Service\Logs\*.log'
 .EXAMPLE
-    .\Install-ObservabilityStack.ps1 -WebconHost 'WEBCON01' -SqlHost 'SQL01' -SqlInstanceName 'BPS' -GrafanaListenAll
+    .\Install-ObservabilityStack.ps1 -EnvironmentName PROD -WebconHost 'WEBCON01' -SqlHost 'SQL01' -SqlInstanceName 'BPS' -GrafanaListenAll
+.EXAMPLE
+    .\Install-ObservabilityStack.ps1 -EnvironmentName TEST -WebconHost 'WEBCONTEST01' -SqlHost 'SQLTEST01'
+    Adds a second environment to the same stack (the PROD environment stays unchanged).
 #>
 [CmdletBinding()]
 param(
     [string]$Root = 'C:\Observability',
-    [string]$EnvironmentName = $env:COMPUTERNAME,
+    [string]$EnvironmentName,
+    [string]$StackEnvironmentName = 'observability',
+    [string]$RemoveEnvironment,
 
     [ValidateRange(1, 3650)][int]$RetentionMetricsDays = 15,
     # 8 days: the WEBCON – Operations dashboard has a 7-day range; with 7 days the oldest day would be partially deleted
@@ -179,6 +241,8 @@ param(
     [string]$SqlHost,
     [string]$SqlInstanceName = 'MSSQLSERVER',
     [ValidateRange(1, 65535)][int]$SqlPort = 1433,
+    [switch]$CreateSqlLogins,
+    [switch]$EnableSqlTcp,
     [string]$CentralAddress,
     [string[]]$AgentAddress,
 
@@ -191,9 +255,20 @@ param(
     [string]$AcmeEmail,
     [switch]$EnableMcp,
     [switch]$McpSql,
+    [switch]$McpConfigSql,
+    [string]$WebconConfigDatabase,
+    [string]$McpSqlReaderLogin,
+    [Security.SecureString]$McpSqlReaderPassword,
 
     [switch]$GrafanaListenAll,
     [switch]$OtlpListenAll,
+    [ValidateRange(1, 65535)][int]$OtlpGrpcPort = 4317,
+    [ValidateRange(1, 65535)][int]$OtlpHttpPort = 4318,
+    [ValidateRange(1, 65535)][int]$AlloyUiPort = 12345,
+    [string]$ForwardOtlpEndpoint,
+    [ValidateSet('grpc', 'http')][string]$ForwardOtlpProtocol = 'http',
+    [ValidateSet('traces', 'metrics', 'logs')][string[]]$ForwardSignals = @('traces', 'metrics', 'logs'),
+    [hashtable]$ForwardOtlpHeaders,
     [switch]$SkipCommunityDashboards,
     [switch]$ForceDownload,
     [switch]$NonInteractive,
@@ -226,8 +301,8 @@ $CaddyId = 'obs-caddy'
 # Optional (-EnableMcp) - MCP server for Grafana
 $McpId = 'obs-mcp-grafana'
 $McpPort = 3001
+# Alloy ports (-OtlpGrpcPort / -OtlpHttpPort / -AlloyUiPort) are added after the remembered parameters are resolved
 $Ports = [ordered]@{
-    4317 = 'Alloy OTLP gRPC'; 4318 = 'Alloy OTLP HTTP'; 12345 = 'Alloy UI'
     9090 = 'Prometheus'; 3100 = 'Loki HTTP'; 9096 = 'Loki gRPC'
     3200 = 'Tempo HTTP'; 9097 = 'Tempo gRPC'; 14317 = 'Tempo OTLP gRPC'; 7947 = 'Tempo memberlist'
     3000 = 'Grafana'
@@ -274,6 +349,98 @@ if ($Release.Dev) { Write-Info 'Development version (repository clone) - documen
 foreach ($f in $PackageFiles) { Unblock-File -LiteralPath (Join-Path $RepoRoot $f) -ErrorAction SilentlyContinue }
 
 # ---------------------------------------------------------------------
+# Environments (docs/projekt/projekt-wiele-srodowisk.md, E3): local mode = one environment, remote mode = any number.
+# The code below handles one (selected) environment: $previous gets the saved fields of that environment only.
+$EnvFields = Get-EnvironmentField
+$Environments = New-Object System.Collections.Generic.List[object]
+foreach ($e in (Get-StackEnvironment -Settings $previous)) { $Environments.Add($e) }
+$MigratedEnvironments = [bool]($previous -and -not $previous.PSObject.Properties['Environments'] -and $Environments.Count)
+$RemovedEnvironments = @()
+$envParamsBound = @($EnvFields | Where-Object { $PSBoundParameters.ContainsKey($_) })
+$newRemote = [bool](($PSBoundParameters.ContainsKey('WebconHost') -and $WebconHost) -or ($PSBoundParameters.ContainsKey('SqlHost') -and $SqlHost))
+$toLocal = [bool]($PSBoundParameters.ContainsKey('WebconHost') -and -not $WebconHost -and $PSBoundParameters.ContainsKey('SqlHost') -and -not $SqlHost)
+$envNames = { ($Environments | ForEach-Object { $_.Name }) -join ', ' }
+$webconLocalParams = @(@('SqlServer', 'ServiceLogPath', 'PortalUrl', 'WebconSqlReaderLogin') |
+    Where-Object { $PSBoundParameters.ContainsKey($_) -and (Get-Variable -Name $_ -ValueOnly) })
+if ($ConfigureWebcon) { $webconLocalParams += 'ConfigureWebcon' }
+
+if ($RemoveEnvironment) {
+    if ($PSBoundParameters.ContainsKey('EnvironmentName') -or $envParamsBound) {
+        throw '-RemoveEnvironment cannot be combined with -EnvironmentName or environment parameters - run the installer separately.'
+    }
+    $r = $Environments | Where-Object { $_.Name -eq $RemoveEnvironment } | Select-Object -First 1
+    if (-not $r) { throw "-RemoveEnvironment: no environment '$RemoveEnvironment' (environments: $(& $envNames))." }
+    if ($r.Local) { throw "-RemoveEnvironment: '$($r.Name)' is the local environment (WEBCON on this host) - local mode has exactly one environment." }
+    [void]$Environments.Remove($r)
+    $RemovedEnvironments += $r
+}
+
+$SelectedEnv = ''
+$localEnv = $Environments | Where-Object { $_.Local } | Select-Object -First 1
+$remoteCount = @($Environments | Where-Object { -not $_.Local }).Count
+if ($PSBoundParameters.ContainsKey('EnvironmentName')) {
+    $existing = $Environments | Where-Object { $_.Name -eq $EnvironmentName } | Select-Object -First 1
+    if ($existing) {
+        $SelectedEnv = $existing.Name
+    } elseif ($remoteCount -and -not $newRemote) {
+        throw "New environment '$EnvironmentName': specify -WebconHost and/or -SqlHost (agents of the environment). Environments: $(& $envNames)."
+    } elseif ($localEnv -and -not $newRemote) {
+        if (-not (Test-EnvironmentName $EnvironmentName)) { throw "-EnvironmentName '$EnvironmentName': use letters, digits, dot, underscore or hyphen (max. 24 characters, starting with a letter or digit)." }
+        Write-Warn "Local environment renamed: $($localEnv.Name) -> $EnvironmentName (data collected so far keep the label $($localEnv.Name))."
+        $localEnv.Name = $EnvironmentName
+        $SelectedEnv = $EnvironmentName
+    } else {
+        $SelectedEnv = $EnvironmentName
+    }
+} elseif ($Environments.Count -eq 1) {
+    $SelectedEnv = $Environments[0].Name
+} elseif ($Environments.Count -gt 1) {
+    if ($envParamsBound) { throw "Several environments ($(& $envNames)) - specify -EnvironmentName for -$($envParamsBound -join ', -')." }
+    if ($newRemote) { throw "Several environments ($(& $envNames)) - specify -EnvironmentName (new or existing environment)." }
+} elseif ($newRemote -or $webconLocalParams) {
+    # new environment without a name (docs/projekt/projekt-wiele-srodowisk.md, D8 - no default from the computer name)
+    if ($NonInteractive) {
+        $why = '-WebconHost / -SqlHost'
+        if (-not $newRemote) { $why = "-$($webconLocalParams -join ', -')" }
+        throw "Specify -EnvironmentName (name of the WEBCON environment, e.g. PROD) - required with $why."
+    }
+    while (-not $SelectedEnv) {
+        $answer = (Read-Host 'Name of the WEBCON environment, e.g. PROD or TEST ("environment" label)').Trim()
+        if (Test-EnvironmentName $answer) { $SelectedEnv = $answer } else { Write-Warn 'Use letters, digits, dot, underscore or hyphen (max. 24 characters).' }
+    }
+} elseif (-not $previous -and -not $NonInteractive) {
+    $answer = (Read-Host "Name of the WEBCON environment on this host, e.g. PROD (Enter = stack only, label '$StackEnvironmentName')").Trim()
+    if ($answer) { $SelectedEnv = $answer }
+}
+if ($SelectedEnv -and -not (Test-EnvironmentName $SelectedEnv)) {
+    throw "-EnvironmentName '$SelectedEnv': use letters, digits, dot, underscore or hyphen (max. 24 characters, starting with a letter or digit)."
+}
+
+$sel = $Environments | Where-Object { $_.Name -eq $SelectedEnv } | Select-Object -First 1
+if ($sel -and $toLocal -and -not $sel.Local) {
+    if ($remoteCount -gt 1) { throw "-WebconHost '' -SqlHost '': local mode has one environment - remove the other environments first (-RemoveEnvironment)." }
+    Write-Warn "Environment $($sel.Name) switched to local mode (WEBCON on this host)."
+    $sel.Local = $true
+}
+if ($newRemote -and $localEnv) {
+    if ($sel -and $sel.Local) {
+        $sel.Local = $false   # as -WebconHost in versions <= 0.13.0: the stack switches to remote mode
+    } else {
+        # local and remote environments together: not supported (backlog)
+        Write-Warn "Local environment $($localEnv.Name) removed - the stack switches to remote mode (local and remote environments together are not supported)."
+        [void]$Environments.Remove($localEnv)
+    }
+}
+$RemoteStack = [bool](@($Environments | Where-Object { -not $_.Local }).Count -or ($newRemote -and -not $sel))
+if ($previous -and $RemoteStack) {
+    # per-environment keys only from the selected environment (none selected = only the stack is updated)
+    foreach ($k in $EnvFields) { [void]$previous.PSObject.Properties.Remove($k) }
+    if ($sel -and -not $sel.Local) {
+        foreach ($k in $EnvFields) { if ($null -ne $sel[$k]) { $previous | Add-Member -NotePropertyName $k -NotePropertyValue $sel[$k] -Force } }
+    }
+}
+
+# ---------------------------------------------------------------------
 # Remote mode (agents on the WEBCON / SQL hosts). An upgrade without -WebconHost/-SqlHost keeps the previous hosts.
 $RemoteMode = $false
 if (-not $PSBoundParameters.ContainsKey('WebconHost') -and -not $PSBoundParameters.ContainsKey('SqlHost') -and
@@ -284,9 +451,11 @@ if (-not $PSBoundParameters.ContainsKey('WebconHost') -and -not $PSBoundParamete
         if (-not $PSBoundParameters.ContainsKey($k) -and $previous.$k) { Set-Variable -Name $k -Value $previous.$k }
     }
 }
-if ($WebconHost -or $SqlHost) {
+if ($WebconHost -or $SqlHost -or $RemoteStack) {
     $RemoteMode = $true
     Write-Step 'Remote mode (agents)'
+    if ($SelectedEnv) { Write-Ok "Environment: $SelectedEnv" }
+    else { Write-Info "Environments: $(& $envNames) - environment settings unchanged (-EnvironmentName selects one)" }
     if ($PSBoundParameters.ContainsKey('SqlServer') -and $SqlServer) {
         throw 'In remote mode SQL metrics are collected by the agent on the SQL host (-SqlHost) - do not specify -SqlServer.'
     }
@@ -309,7 +478,8 @@ if ($WebconHost -or $SqlHost) {
         Select-Object -ExpandProperty IPAddress)
     if ($WebconHost) { Write-Ok "WEBCON host: $WebconHost" }
     if ($SqlHost)    { Write-Ok "SQL host:    $SqlHost (instance $SqlInstanceName, port $SqlPort)" }
-    Write-Ok "Stack address for agents: $CentralAddress; firewall allows: $($AgentAddress -join ', ')"
+    Write-Ok "Stack address for agents: $CentralAddress"
+    if ($AgentAddress) { Write-Ok "Firewall allows the agents of $SelectedEnv from: $($AgentAddress -join ', ')" }
     $Ports.Add($ReceivePort, 'Alloy remote write (agents)')
 }
 
@@ -319,9 +489,11 @@ if ($WebconHost -or $SqlHost) {
 # Installations <= 0.11.0 did not save some of them - read from the generated configuration.
 $RememberedParameters = @(
     'GrafanaListenAll', 'OtlpListenAll', 'RetentionMetricsDays', 'RetentionTracesDays', 'RetentionLogsDays',
-    'SqlSpanThresholdSeconds', 'AlloyMemoryLimit', 'EnvironmentName', 'ServiceLogPath',
+    'SqlSpanThresholdSeconds', 'AlloyMemoryLimit', 'StackEnvironmentName', 'ServiceLogPath',
     'WebconPortalServiceName', 'WebconServiceServiceName', 'SkipCommunityDashboards',
-    'EnableHttps', 'HttpsPort', 'HttpsMode', 'AcmeEmail', 'EnableMcp', 'McpSql'
+    'EnableHttps', 'HttpsPort', 'HttpsMode', 'AcmeEmail', 'EnableMcp', 'McpSql',
+    'McpConfigSql', 'WebconConfigDatabase', 'McpSqlReaderLogin', 'OtlpGrpcPort', 'OtlpHttpPort', 'AlloyUiPort',
+    'ForwardOtlpEndpoint', 'ForwardOtlpProtocol'
 )
 if ($previous) {
     $legacy = $null
@@ -354,6 +526,31 @@ if ($previous) {
     if (-not $PSBoundParameters.ContainsKey('HttpsHostNames') -and $previous.PSObject.Properties['HttpsHostNames'] -and $previous.HttpsHostNames) {
         $HttpsHostNames = @($previous.HttpsHostNames)
     }
+    if (-not $PSBoundParameters.ContainsKey('ForwardSignals') -and $previous.PSObject.Properties['ForwardSignals'] -and $previous.ForwardSignals) {
+        $ForwardSignals = @($previous.ForwardSignals)
+    }
+}
+
+# "environment" label of the data of this Alloy (Alloy configuration, Loki index label): the local environment or
+# -StackEnvironmentName (stack only / remote mode - the agents label their own data)
+if (-not (Test-EnvironmentName $StackEnvironmentName)) {
+    throw "-StackEnvironmentName '$StackEnvironmentName': use letters, digits, dot, underscore or hyphen (max. 24 characters, starting with a letter or digit)."
+}
+if ($RemoteMode -and $SelectedEnv -eq $StackEnvironmentName) {
+    throw "-EnvironmentName '$SelectedEnv' is the label of the stack data (-StackEnvironmentName) - use another name."
+}
+$StackLabel = $StackEnvironmentName
+if (-not $RemoteMode -and $SelectedEnv) { $StackLabel = $SelectedEnv }
+
+# Alloy ports (docs/projekt/projekt-wspolistnienie.md) - configurable for hosts with another collector
+$AlloyPorts = [ordered]@{ OtlpGrpcPort = 'Alloy OTLP gRPC'; OtlpHttpPort = 'Alloy OTLP HTTP'; AlloyUiPort = 'Alloy UI' }
+foreach ($k in $AlloyPorts.Keys) {
+    $p = [int](Get-Variable -Name $k -ValueOnly)
+    if ($Ports.Contains($p)) { throw "-$k ${p}: the port is used by another stack component ($(Get-PortName $p))." }
+    $Ports.Add($p, "$($AlloyPorts[$k]) (-$k)")
+}
+if ($OtlpGrpcPort -ne 4317 -or $OtlpHttpPort -ne 4318 -or $AlloyUiPort -ne 12345) {
+    Write-Info "Alloy ports: OTLP gRPC $OtlpGrpcPort, OTLP HTTP $OtlpHttpPort, UI $AlloyUiPort"
 }
 
 # ---------------------------------------------------------------------
@@ -361,6 +558,30 @@ Write-Step 'Directories'
 foreach ($k in 'Root', 'Bin', 'Config', 'Data', 'Logs', 'Services', 'Downloads') { New-Directory $Layout[$k] }
 Protect-SecretsDirectory -Path $Layout.Secrets
 Write-Ok 'Directory structure ready (secrets: ACL SYSTEM + Administrators).'
+# Secrets of the selected environment: remote = secrets\env\<name>, local = secrets
+$EnvSecretsDir = $Layout.Secrets
+if ($RemoteMode -and $SelectedEnv) {
+    $EnvSecretsDir = Get-EnvironmentSecretsDir -Layout $Layout -Environment @{ Name = $SelectedEnv; Local = $false }
+    New-Directory $EnvSecretsDir
+}
+$EnvSecretFiles = 'agent-mssql-exporter.txt', 'grafana-sql-reader.txt', 'mcp-sql-reader.txt', 'sql-mcp-reader-for-dba.sql'
+if ($MigratedEnvironments) {
+    # versions <= 0.13.0: secrets of the (only) remote environment in the secrets directory
+    foreach ($e in ($Environments | Where-Object { -not $_.Local })) {
+        $dir = Get-EnvironmentSecretsDir -Layout $Layout -Environment $e
+        New-Directory $dir
+        foreach ($f in $EnvSecretFiles) {
+            $src = Join-Path $Layout.Secrets $f
+            if ((Test-Path -LiteralPath $src) -and -not (Test-Path -LiteralPath (Join-Path $dir $f))) { Move-Item -LiteralPath $src -Destination $dir }
+        }
+        Write-Ok "Secrets of environment $($e.Name) moved to $dir"
+    }
+}
+foreach ($e in $RemovedEnvironments) {
+    $dir = Get-EnvironmentSecretsDir -Layout $Layout -Environment $e
+    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+    Write-Ok "Environment $($e.Name) removed (secrets, agent bundle, data sources; collected data stay until the retention ends)."
+}
 
 # ---------------------------------------------------------------------
 Write-Step 'Stopping existing stack services (upgrade)'
@@ -441,13 +662,50 @@ if ($EnableMcp) {
     if ($McpSql) { Write-Warn '-McpSql has no effect without -EnableMcp.' }
     Write-Info 'Disabled (-EnableMcp enables the MCP server for AI clients).'
 }
+if ($McpConfigSql -and -not ($EnableMcp -and $McpSql)) {
+    Write-Warn '-McpConfigSql requires -EnableMcp and -McpSql - ignored.'
+    $McpConfigSql = $false
+}
+if ($McpConfigSql) {
+    if (-not $McpSqlReaderLogin) { $McpSqlReaderLogin = 'svc_obs_mcp_reader' }
+    if ($McpSqlReaderLogin -notmatch '^[^\[\]''";]+$') { throw "-McpSqlReaderLogin: invalid characters in '$McpSqlReaderLogin'." }
+    if ($WebconConfigDatabase -and $WebconConfigDatabase -notmatch '^[^\[\]''";]+$') { throw "-WebconConfigDatabase: invalid characters in '$WebconConfigDatabase'." }
+}
+
+# Telemetry forwarding to a secondary collector (docs/projekt/projekt-wspolistnienie.md)
+Write-Step 'Telemetry forwarding'
+if ($PSBoundParameters.ContainsKey('ForwardOtlpHeaders')) { Set-ForwardHeaderSecret -SecretsDir $Layout.Secrets -Headers $ForwardOtlpHeaders }
+$ForwardHeadersPath = Join-Path $Layout.Secrets 'forward-otlp-headers.txt'
+if ($ForwardOtlpEndpoint) {
+    Test-ForwardOtlpEndpoint -Endpoint $ForwardOtlpEndpoint
+    if ($RemoteMode -and -not $WebconHost -and -not @($Environments | Where-Object { -not $_.Local -and $_.WebconHost }).Count) {
+        Write-Warn '-ForwardOtlpEndpoint: remote mode without -WebconHost - no WEBCON telemetry to forward.'
+    }
+    $fwdHeaders = @()
+    if (Test-Path -LiteralPath $ForwardHeadersPath) { $fwdHeaders = @((ConvertFrom-ForwardHeaderText -Text ([IO.File]::ReadAllText($ForwardHeadersPath))).Keys) }
+    $fwdWhere = 'this Alloy'
+    if ($RemoteMode) { $fwdWhere = 'the agents on the WEBCON hosts of all environments (requires connectivity from those hosts)' }
+    $fwdHeaderText = ''
+    if ($fwdHeaders) { $fwdHeaderText = "; headers: $($fwdHeaders -join ', ')" }
+    Write-Ok "$ForwardOtlpEndpoint ($ForwardOtlpProtocol; $(@($ForwardSignals) -join ', ')$fwdHeaderText) - sent by $fwdWhere"
+    $fwdUri = [Uri]$ForwardOtlpEndpoint
+    if (-not $RemoteMode -and -not (Test-TcpEndpoint -HostName $fwdUri.Host -Port $fwdUri.Port)) {
+        Write-Warn "Cannot connect to $ForwardOtlpEndpoint - forwarded data is dropped until the secondary collector is reachable (the stack is not affected)."
+    }
+} else {
+    Write-Info 'Disabled (-ForwardOtlpEndpoint sends a copy of the WEBCON telemetry to another collector).'
+}
 
 Write-Step 'Checking free ports'
 $busy = @()
 foreach ($p in $Ports.Keys) {
     if (Test-TcpPortInUse -Port $p) { $busy += "$p ($(Get-PortName $p)) in use by $(Get-PortOwner -Port $p)" }
 }
-if ($busy) { throw ("Ports in use:`n  " + ($busy -join "`n  ") + "`nFree the ports (e.g. a local Jaeger/Seq) and run again.") }
+if ($busy) {
+    throw ("Ports in use:`n  " + ($busy -join "`n  ") + "`nFree the ports (e.g. a local Jaeger/Seq) and run again. " +
+           "Alloy ports used by another collector can be changed: -OtlpGrpcPort / -OtlpHttpPort / -AlloyUiPort " +
+           "(then scripts\Set-WebconTelemetry.ps1 -OtlpEndpoint http://localhost:<OTLP HTTP port>).")
+}
 Write-Ok 'All ports are free.'
 
 # ---------------------------------------------------------------------
@@ -467,6 +725,169 @@ if (-not $PSBoundParameters.ContainsKey('SqlServer') -and $previous -and $previo
 if (-not $ReuseMssql -and -not $PSBoundParameters.ContainsKey('SqlServer') -and -not $NonInteractive) {
     $SqlServer = Read-Host 'SQL Server instance to monitor (Enter = skip SQL metrics)'
 }
+# ---------------------------------------------------------------------
+# Automatic SQL logins and permissions (docs/projekt/projekt-sql-automatyczny.md): -CreateSqlLogins, -EnableSqlTcp (local mode)
+$SqlPendingFile = Join-Path $Layout.Secrets 'sql-logins-pending.json'
+$SqlForDbaFile = Join-Path $Layout.Secrets 'sql-for-dba.sql'
+if ($CreateSqlLogins -or $EnableSqlTcp) {
+    if ($RemoteMode) { throw '-CreateSqlLogins / -EnableSqlTcp apply to local mode. In remote mode the script from the agent bundle does this on the SQL host (agent parameter -EnableSqlTcp).' }
+    if (-not $SqlServer) { throw '-CreateSqlLogins / -EnableSqlTcp require -SqlServer (the SQL Server instance of WEBCON).' }
+}
+if ($EnableSqlTcp) {
+    Write-Info 'TCP (-EnableSqlTcp):'
+    $tcpInstance = $SqlInstanceName
+    if ($SqlServer -match '\\([^\\,]+)') { $tcpInstance = $Matches[1] }
+    elseif (-not $PSBoundParameters.ContainsKey('SqlInstanceName')) {
+        # no instance in -SqlServer and no -SqlInstanceName: the default instance if present, otherwise the only named one
+        $localSql = @(Get-Service -Name 'MSSQLSERVER', 'MSSQL$*' -ErrorAction SilentlyContinue)
+        if (-not ($localSql | Where-Object Name -eq 'MSSQLSERVER')) {
+            if ($localSql.Count -eq 1) { $tcpInstance = $localSql[0].Name.Substring(6) }
+            elseif ($localSql.Count -gt 1) { throw ('Several SQL Server instances on this host (' + (($localSql | ForEach-Object { $_.Name.Substring(6) }) -join ', ') + ') - specify -SqlInstanceName.') }
+        }
+    }
+    $SqlInstanceName = $tcpInstance   # saved in install-settings.json (local mode: informational)
+    $tcpInfo = Get-SqlInstanceInfo -InstanceName $tcpInstance
+    if ($tcpInfo.State -ne 'Running') { throw "Service $($tcpInfo.ServiceName) is not running (state: $($tcpInfo.State))." }
+    if ($tcpInfo.TcpEnabled -and @($tcpInfo.ListeningPorts) -contains $SqlPort) {
+        Write-Ok "TCP enabled, port $SqlPort"
+    } else {
+        Write-Warn "Setting TCP to static port $SqlPort and restarting $($tcpInfo.ServiceName) - WEBCON will briefly lose its database connection."
+        Set-SqlTcpStaticPort -Info $tcpInfo -Port $SqlPort
+        $tcpInfo = Get-SqlInstanceInfo -InstanceName $tcpInstance
+        if (@($tcpInfo.ListeningPorts) -notcontains $SqlPort) {
+            throw "After the restart the instance is not listening on port $SqlPort (port in use? check the SQL Server ERRORLOG)."
+        }
+        Write-Ok "TCP enabled, port $SqlPort (instance restarted)"
+    }
+    # server\instance needs SQL Browser (disabled in SQL Express); the static port is known here
+    if ($SqlServer -match '\\' -and $SqlServer -notmatch ',') {
+        Write-Info "SQL Server address: localhost,$SqlPort instead of $SqlServer (static port, works without SQL Browser)."
+        if ($WebconSqlServer -ieq $SqlServer) { $WebconSqlServer = "localhost,$SqlPort" }
+        $SqlServer = "localhost,$SqlPort"
+    }
+}
+if ($CreateSqlLogins) {
+    Write-Info 'Logins and permissions (-CreateSqlLogins):'
+    Protect-SecretsDirectory -Path $Layout.Secrets
+    $cgReaderPwdFile = Join-Path $Layout.Secrets 'grafana-sql-reader.txt'
+    $pending = $null
+    if (Test-Path -LiteralPath $SqlPendingFile) {
+        $pending = Get-Content -LiteralPath $SqlPendingFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    }
+
+    # exporter login and password: parameter > previous installation > pending file (DBA script) > default / generated
+    $cgExporterLogin = $SqlLogin
+    $cgExporterPwd = $null
+    if ($SqlPassword) { $cgExporterPwd = ConvertFrom-SecureStringPlain $SqlPassword }
+    # the saved connection string (also with an explicit -SqlServer) keeps the password stable between runs
+    $cgConnFile = Join-Path $Layout.Secrets 'mssql.conn'
+    if (Test-Path -LiteralPath $cgConnFile) {
+        $c = $null
+        try { $c = ConvertFrom-MssqlConnectionUrl ([IO.File]::ReadAllText($cgConnFile, [Text.Encoding]::UTF8)) } catch { Write-Warn 'The saved mssql.conn could not be read - a new password will be generated.' }
+        if ($c) {
+            if (-not $cgExporterLogin -and $ReuseMssql) { $cgExporterLogin = $c.Login }
+            $wantedLogin = $cgExporterLogin
+            if (-not $wantedLogin) { $wantedLogin = 'svc_obs_mssql_exporter' }
+            if (-not $cgExporterPwd -and $c.Login -eq $wantedLogin) { $cgExporterPwd = $c.Password }
+        }
+    }
+    if (-not $cgExporterLogin) { $cgExporterLogin = 'svc_obs_mssql_exporter' }
+    if (-not $cgExporterPwd -and $pending -and $pending.ExporterLogin -eq $cgExporterLogin) { $cgExporterPwd = $pending.ExporterPassword }
+    if (-not $cgExporterPwd) { $cgExporterPwd = New-RandomPassword }
+
+    # content database, database metrics and the data source reader (the same sources as the steps below)
+    $cgDatabase = $WebconContentDatabase
+    if (-not $PSBoundParameters.ContainsKey('WebconContentDatabase') -and $previous -and $previous.WebconContentDatabase) { $cgDatabase = $previous.WebconContentDatabase }
+    if ($cgDatabase -notmatch '^[^\[\]''";]+$') { throw "-WebconContentDatabase: invalid characters in database name '$cgDatabase'." }
+    $cgDbMetrics = $WebconDbMetrics
+    if (-not $PSBoundParameters.ContainsKey('WebconDbMetrics') -and $previous -and $null -ne $previous.WebconDbMetrics) { $cgDbMetrics = [bool]$previous.WebconDbMetrics }
+    $cgReaderLogin = $WebconSqlReaderLogin
+    if (-not $PSBoundParameters.ContainsKey('WebconSqlReaderLogin')) {
+        $cgReaderLogin = 'svc_obs_grafana_reader'
+        if ($previous -and $previous.WebconSqlReaderLogin) { $cgReaderLogin = $previous.WebconSqlReaderLogin }
+    }
+    $cgReaderPwd = $null
+    $cgReaderServer = $SqlServer
+    if ($cgReaderLogin) {
+        if ($WebconSqlServer) { $cgReaderServer = $WebconSqlServer }
+        elseif ($previous -and $previous.WebconSqlReaderLogin -eq $cgReaderLogin -and $previous.WebconSqlServer) { $cgReaderServer = $previous.WebconSqlServer }
+        if ($WebconSqlReaderPassword) { $cgReaderPwd = ConvertFrom-SecureStringPlain $WebconSqlReaderPassword }
+        elseif ($pending -and $pending.ReaderLogin -eq $cgReaderLogin) { $cgReaderPwd = $pending.ReaderPassword }
+        elseif ((Test-Path -LiteralPath $cgReaderPwdFile) -and $previous -and $previous.WebconSqlReaderLogin -eq $cgReaderLogin) {
+            $cgReaderPwd = [IO.File]::ReadAllText($cgReaderPwdFile, [Text.Encoding]::UTF8)
+        }
+        if (-not $cgReaderPwd) { $cgReaderPwd = New-RandomPassword }
+    }
+
+    # MCP login (-McpConfigSql): parameter > pending file > saved secret (same login) > generated; on the same server as the reader
+    $cgMcpLogin = ''; $cgMcpPwd = $null; $cgConfigDb = ''
+    if ($McpConfigSql) {
+        $cgMcpLogin = $McpSqlReaderLogin
+        $cgMcpPwdFile = Join-Path $Layout.Secrets 'mcp-sql-reader.txt'
+        if ($McpSqlReaderPassword) { $cgMcpPwd = ConvertFrom-SecureStringPlain $McpSqlReaderPassword }
+        elseif ($pending -and $pending.McpLogin -eq $cgMcpLogin) { $cgMcpPwd = $pending.McpPassword }
+        elseif ((Test-Path -LiteralPath $cgMcpPwdFile) -and $previous -and $previous.McpSqlReaderLogin -eq $cgMcpLogin) {
+            $cgMcpPwd = [IO.File]::ReadAllText($cgMcpPwdFile, [Text.Encoding]::UTF8)
+        }
+        if (-not $cgMcpPwd) { $cgMcpPwd = New-RandomPassword }
+        $cgConfigDb = $WebconConfigDatabase
+        if (-not $cgConfigDb) { $cgConfigDb = "${cgDatabase}_Config" }
+        if (-not $cgReaderServer) { $cgReaderServer = $SqlServer }
+    }
+
+    $newAdminCs = {
+        param([string]$Server)
+        "Data Source=$Server;Initial Catalog=master;Integrated Security=True;Application Name=webcon-observability-installer;Encrypt=$SqlEncrypt;TrustServerCertificate=$SqlTrustServerCertificate;Connect Timeout=15"
+    }
+    $sameServer = (-not $cgReaderLogin) -or ($cgReaderServer -ieq $SqlServer)
+    $adminCs = & $newAdminCs $SqlServer
+    $sqlScriptRoot = Join-Path $PSScriptRoot 'sql'
+
+    $isAdmin = Test-SqlSysadmin -ConnectionString $adminCs
+    if ($isAdmin -and -not $sameServer) { $isAdmin = Test-SqlSysadmin -ConnectionString (& $newAdminCs $cgReaderServer) }
+    if ($isAdmin) {
+        Write-Ok "Account $env:USERDOMAIN\$env:USERNAME is a sysadmin on $SqlServer."
+        $g = Initialize-ObservabilitySqlLogins -AdminConnectionString $adminCs -SqlScriptRoot $sqlScriptRoot `
+            -ExporterLogin $cgExporterLogin -ExporterPassword $cgExporterPwd `
+            -ReaderLogin $(if ($sameServer) { $cgReaderLogin } else { '' }) -ReaderPassword $cgReaderPwd `
+            -ContentDatabase $cgDatabase -WithDbMetrics:$cgDbMetrics `
+            -McpLogin $(if ($sameServer) { $cgMcpLogin } else { '' }) -McpPassword $cgMcpPwd -ConfigDatabase $cgConfigDb
+        if (-not $sameServer) {
+            $null = Initialize-ObservabilitySqlLogins -AdminConnectionString (& $newAdminCs $cgReaderServer) -SqlScriptRoot $sqlScriptRoot `
+                -ReaderLogin $cgReaderLogin -ReaderPassword $cgReaderPwd -ContentDatabase $cgDatabase `
+                -McpLogin $cgMcpLogin -McpPassword $cgMcpPwd -ConfigDatabase $cgConfigDb
+        }
+    } elseif ($pending) {
+        Write-Warn "Account $env:USERDOMAIN\$env:USERNAME is not a sysadmin - assuming the DBA has run $SqlForDbaFile; continuing with verification."
+    } else {
+        $dbaSql = Get-ObservabilitySqlScript -SqlScriptRoot $sqlScriptRoot `
+            -ExporterLogin $cgExporterLogin -ExporterPassword $cgExporterPwd `
+            -ReaderLogin $cgReaderLogin -ReaderPassword $cgReaderPwd -ContentDatabase $cgDatabase -WithDbMetrics:$cgDbMetrics `
+            -McpLogin $cgMcpLogin -McpPassword $cgMcpPwd -ConfigDatabase $cgConfigDb
+        Set-SecretFile -Path $SqlForDbaFile -Content $dbaSql
+        Set-SecretFile -Path $SqlPendingFile -Content (ConvertTo-Json @{
+            ExporterLogin = $cgExporterLogin; ExporterPassword = $cgExporterPwd; ReaderLogin = $cgReaderLogin; ReaderPassword = $cgReaderPwd
+            McpLogin = $cgMcpLogin; McpPassword = $cgMcpPwd })
+        throw ("Account $env:USERDOMAIN\$env:USERNAME is not a sysadmin on $SqlServer (or cannot connect). A script for a DBA was saved: $SqlForDbaFile " +
+               "(contains passwords). Ask the DBA to run it, then run this installer again with -CreateSqlLogins (it deletes the script after verification).")
+    }
+
+    # continue with the regular steps (verification, secrets, data source) using the created logins
+    if (-not $ReuseMssql) { $SqlLogin = $cgExporterLogin }
+    $SqlPassword = ConvertTo-SecureString -String $cgExporterPwd -AsPlainText -Force
+    if ($cgReaderLogin) {
+        $WebconSqlReaderLogin = $cgReaderLogin
+        $WebconSqlReaderPassword = ConvertTo-SecureString -String $cgReaderPwd -AsPlainText -Force
+        if (-not $WebconSqlServer) { $WebconSqlServer = $cgReaderServer }
+    }
+    if ($McpConfigSql) {
+        $McpSqlReaderPassword = ConvertTo-SecureString -String $cgMcpPwd -AsPlainText -Force
+        if (-not $WebconConfigDatabase) { $WebconConfigDatabase = $cgConfigDb }
+    }
+    $cgExporterPwd = $null; $cgReaderPwd = $null; $cgMcpPwd = $null; $pending = $null
+}
+
+if ($CreateSqlLogins -or $EnableSqlTcp) { Write-Info 'Login verification:' }
 if ($ReuseMssql) {
     # no changes - the mssql.conn secret stays
 } elseif ($SqlServer) {
@@ -485,6 +906,9 @@ if ($ReuseMssql) {
         if ($c.Ok) { Write-Ok $line } else { Write-Warn $line }
     }
     if (-not $result.Success) {
+        if ($SqlServer -match '\\' -and $SqlServer -notmatch ',') {
+            Write-Warn "The stack connects to SQL Server over TCP; $SqlServer requires TCP and a running SQL Browser. Use the host,port format (e.g. localhost,1433) or -EnableSqlTcp for a local instance."
+        }
         if ($result.Remediation) {
             Write-Host ''
             Write-Host 'Missing permissions - to be run by a DBA:' -ForegroundColor Yellow
@@ -497,6 +921,8 @@ if ($ReuseMssql) {
     $EnableMssql = $true
 } elseif ($RemoteMode -and $SqlHost) {
     Write-Ok "SQL Server metrics are collected by the agent on host $SqlHost."
+} elseif ($RemoteMode -and -not $SelectedEnv) {
+    Write-Info 'SQL Server metrics are collected by the agents on the SQL hosts of the environments.'
 } else {
     Write-Warn 'SQL Server metrics skipped.'
 }
@@ -506,8 +932,10 @@ Write-Step 'SQL Server - Grafana data source (WEBCON content database)'
 $EnableWebconSql = $false
 $WebconSqlReaderPlain = $null
 $saveReaderPwd = $false   # password from a parameter or Read-Host (not from an existing secret) - to be saved
-$readerPwdFile = Join-Path $Layout.Secrets 'grafana-sql-reader.txt'
-if ($RemoteMode) {
+$readerPwdFile = Join-Path $EnvSecretsDir 'grafana-sql-reader.txt'
+if ($RemoteMode -and -not $SelectedEnv) {
+    Write-Info 'Data sources of the environments unchanged (no -EnvironmentName).'
+} elseif ($RemoteMode) {
     # The login is created by the SQL host script from the agent bundle (password generated here) - verification: Test-ObservabilityStack.ps1 after the agent is installed
     if (-not $PSBoundParameters.ContainsKey('WebconSqlReaderLogin')) {
         $WebconSqlReaderLogin = 'svc_obs_grafana_reader'
@@ -528,7 +956,7 @@ if ($RemoteMode) {
             $saveReaderPwd = $true
         }
         $EnableWebconSql = $true
-        Write-Ok "Data source 'WEBCON SQL': $WebconSqlReaderLogin @ $WebconSqlServer / $WebconContentDatabase (the login will be created by the SQL host script)"
+        Write-Ok "Data source 'WEBCON SQL – $SelectedEnv': $WebconSqlReaderLogin @ $WebconSqlServer / $WebconContentDatabase (the login will be created by the SQL host script)"
     } else {
         Write-Warn "Data source 'WEBCON SQL' skipped (the WEBCON – Operations dashboard has no database panels)."
     }
@@ -567,7 +995,7 @@ if ($RemoteMode) {
         }
         if ($result.Success) {
             $EnableWebconSql = $true
-            Write-Ok "Data source 'WEBCON SQL': $WebconSqlReaderLogin @ $WebconSqlServer / $WebconContentDatabase"
+            Write-Ok "Data source 'WEBCON SQL – $SelectedEnv': $WebconSqlReaderLogin @ $WebconSqlServer / $WebconContentDatabase"
         } elseif ($reuseReader) {
             # E.g. a WEBCON upgrade recreated the tables and removed the permissions - do not block the stack upgrade
             Write-Warn "Data source 'WEBCON SQL' skipped - run sql\grant-webcon-reader-permissions.sql and the installer again."
@@ -576,6 +1004,62 @@ if ($RemoteMode) {
         }
     } else {
         Write-Warn "Data source 'WEBCON SQL' skipped (the WEBCON – Operations dashboard has no database panels)."
+    }
+}
+
+# ---------------------------------------------------------------------
+# AI assistant: configuration and logs (docs/projekt/projekt-mcp-baza-konfiguracyjna.md)
+$EnableMcpSql = $false
+$McpSqlPlain = $null
+$saveMcpPwd = $false
+$mcpPwdFile = Join-Path $EnvSecretsDir 'mcp-sql-reader.txt'
+$McpSqlServer = ''
+if ($McpConfigSql) {
+    Write-Step 'SQL Server - Grafana data source (MCP: configuration and logs)'
+    if (-not $WebconConfigDatabase) { $WebconConfigDatabase = "${WebconContentDatabase}_Config" }
+    $McpSqlServer = $WebconSqlServer
+    if (-not $McpSqlServer) { $McpSqlServer = $SqlServer }
+    if ($RemoteMode -and $SqlHost) { $McpSqlServer = "$SqlHost,$SqlPort" }
+    if (-not $McpSqlServer) { throw 'Specify -WebconSqlServer (instance hosting the WEBCON databases) or -SqlServer for -McpConfigSql.' }
+    if ($McpSqlReaderPassword) {
+        $McpSqlPlain = ConvertFrom-SecureStringPlain $McpSqlReaderPassword
+        $saveMcpPwd = $true
+    } elseif ((Test-Path -LiteralPath $mcpPwdFile) -and $previous -and $previous.McpSqlReaderLogin -eq $McpSqlReaderLogin) {
+        $McpSqlPlain = [IO.File]::ReadAllText($mcpPwdFile, [Text.Encoding]::UTF8)
+        Write-Ok 'Login password taken from the existing mcp-sql-reader.txt secret.'
+    } elseif ($RemoteMode) {
+        # the login is created by a DBA - the script (with the generated password) is saved next to the secrets
+        $McpSqlPlain = New-RandomPassword
+        $saveMcpPwd = $true
+        $mcpDbaFile = Join-Path $EnvSecretsDir 'sql-mcp-reader-for-dba.sql'
+        Set-SecretFile -Path $mcpDbaFile -Content (Get-ObservabilitySqlScript -SqlScriptRoot (Join-Path $PSScriptRoot 'sql') `
+            -McpLogin $McpSqlReaderLogin -McpPassword $McpSqlPlain -ContentDatabase $WebconContentDatabase -ConfigDatabase $WebconConfigDatabase)
+        Write-Warn "Remote mode: ask a DBA to run $mcpDbaFile on $McpSqlServer (creates the login $McpSqlReaderLogin; contains the password - delete it afterwards)."
+    } elseif ($NonInteractive) {
+        throw "Specify -McpSqlReaderPassword (login $McpSqlReaderLogin) or use -CreateSqlLogins."
+    } else {
+        $McpSqlPlain = ConvertFrom-SecureStringPlain (Read-Host "Password for $McpSqlReaderLogin" -AsSecureString)
+        $saveMcpPwd = $true
+    }
+    if ($RemoteMode) {
+        $EnableMcpSql = $true
+        Write-Ok "Data source 'WEBCON MCP SQL – $SelectedEnv': $McpSqlReaderLogin @ $McpSqlServer / $WebconContentDatabase + $WebconConfigDatabase (verification: Test-ObservabilityStack.ps1 after the DBA script)"
+    } else {
+        $mcpResult = Test-WebconMcpReaderPermissions -Server $McpSqlServer -Database $WebconContentDatabase -ConfigDatabase $WebconConfigDatabase `
+            -Login $McpSqlReaderLogin -Password $McpSqlPlain -Encrypt $SqlEncrypt -TrustServerCertificate $SqlTrustServerCertificate
+        foreach ($c in $mcpResult.Checks) {
+            $line = $c.Check
+            if ($c.Detail) { $line = "$line - $($c.Detail)" }
+            if ($c.Ok) { Write-Ok $line } else { Write-Warn $line }
+        }
+        if ($mcpResult.Success) {
+            $EnableMcpSql = $true
+            Write-Ok "Data source 'WEBCON MCP SQL – $SelectedEnv': $McpSqlReaderLogin @ $McpSqlServer / $WebconContentDatabase + $WebconConfigDatabase"
+        } elseif ($previous -and $previous.McpSqlReaderLogin -eq $McpSqlReaderLogin) {
+            Write-Warn "Data source 'WEBCON MCP SQL' skipped - run sql\grant-webcon-mcp-reader.sql (e.g. after a WEBCON upgrade) and the installer again."
+        } else {
+            throw "Verification of login $McpSqlReaderLogin failed. Use -CreateSqlLogins or run sql\grant-webcon-mcp-reader.sql (DBA)."
+        }
     }
 }
 
@@ -594,7 +1078,7 @@ if (-not $portalUrlKnown -and $previous -and $null -ne $previous.PortalUrl) { $P
 if ($PortalUrl) { $PortalUrl = ConvertTo-PortalUrl $PortalUrl } else { $PortalUrl = '' }
 $PortalBindings = @()
 if ($PortalProbe -and -not $RemoteMode) { $PortalBindings = Get-WebconPortalBinding }   # returns an array (return ,) - no @()
-if ($PortalProbe -and -not $portalUrlKnown -and -not $NonInteractive) {
+if ($PortalProbe -and -not $portalUrlKnown -and -not $NonInteractive -and ($SelectedEnv -or -not $RemoteMode)) {
     $suggestion = Get-PortalUrlSuggestion -Binding $PortalBindings
     $prompt = 'Main Portal address to monitor, e.g. https://bps.example.com'
     if ($suggestion) { $prompt = "$prompt (Enter = $suggestion)" }
@@ -607,6 +1091,8 @@ if ($PortalProbe -and -not $portalUrlKnown -and -not $NonInteractive) {
 $PortalTarget = $null
 if (-not $PortalProbe) {
     Write-Info 'Portal probe disabled (-PortalProbe $false).'
+} elseif ($RemoteMode -and -not $SelectedEnv) {
+    Write-Info 'Portal probes: agents on the WEBCON hosts of the environments (unchanged).'
 } elseif ($RemoteMode) {
     if ($PortalUrl) { Write-Ok "Portal: $PortalUrl - probe in the agent on the WEBCON host." }
     else { Write-Info 'Portal probe: agent on the WEBCON host - address from IIS bindings with a host name (-PortalUrl sets the address).' }
@@ -625,7 +1111,9 @@ if (-not $PSBoundParameters.ContainsKey('WebconDbMetrics') -and $previous -and $
 if (-not $PSBoundParameters.ContainsKey('WebconContentDatabase') -and $previous -and $previous.WebconContentDatabase) { $WebconContentDatabase = $previous.WebconContentDatabase }
 if ($WebconContentDatabase -notmatch '^[^\[\]''";]+$') { throw "-WebconContentDatabase: invalid characters in database name '$WebconContentDatabase'." }
 $EnableWebconDb = $false
-if (-not $WebconDbMetrics) {
+if ($RemoteMode -and -not $SelectedEnv) {
+    Write-Info 'Settings of the environments unchanged (no -EnvironmentName).'
+} elseif (-not $WebconDbMetrics) {
     Write-Info 'Disabled (-WebconDbMetrics $true enables them).'
 } elseif ($RemoteMode) {
     if ($SqlHost) { Write-Ok "Collected by the agent on host $SqlHost (database $WebconContentDatabase; permissions are granted by the SQL host script)." }
@@ -655,6 +1143,9 @@ if (-not $WebconDbMetrics) {
     }
     $dbPassword = $null
 }
+
+# SQL permissions verified (a failure would have stopped the installation) - delete the DBA script and the pending passwords
+foreach ($f in $SqlForDbaFile, $SqlPendingFile) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
 
 # ---------------------------------------------------------------------
 Write-Step 'Downloading and installing binaries'
@@ -691,20 +1182,28 @@ if ($EnableWebconSql -and $saveReaderPwd) {
     Set-SecretFile -Path $readerPwdFile -Content $WebconSqlReaderPlain
     Write-Ok 'Saved the password of the WEBCON SQL data source login.'
 }
-# Remote mode: password of the mssql exporter login (agent on the SQL host) - stored here so that a reinstallation produces the same bundle
+if ($EnableMcpSql -and $saveMcpPwd) {
+    Set-SecretFile -Path $mcpPwdFile -Content $McpSqlPlain
+    Write-Ok 'Saved the password of the WEBCON MCP SQL data source login.'
+}
+# Remote mode: mssql exporter login of the agents on the SQL hosts (password per environment - agent bundle step)
 $AgentExporterLogin = 'svc_obs_mssql_exporter'
 if ($SqlLogin) { $AgentExporterLogin = $SqlLogin }
-$AgentExporterPlain = $null
-if ($RemoteMode -and $SqlHost) {
-    $exporterPwdFile = Join-Path $Layout.Secrets 'agent-mssql-exporter.txt'
-    if (Test-Path -LiteralPath $exporterPwdFile) {
-        $AgentExporterPlain = [IO.File]::ReadAllText($exporterPwdFile, [Text.Encoding]::UTF8)
-    } else {
-        $AgentExporterPlain = New-RandomPassword
-        Set-SecretFile -Path $exporterPwdFile -Content $AgentExporterPlain
-        Write-Ok 'Generated the SQL exporter login password (agent on the SQL host).'
+
+# Selected environment -> list of environments (install-settings.json); the steps below use all environments
+if ($SelectedEnv) {
+    $selObj = [ordered]@{
+        Name = $SelectedEnv; Local = (-not $RemoteMode)
+        WebconHost = [string]$WebconHost; SqlHost = [string]$SqlHost; SqlInstanceName = $SqlInstanceName; SqlPort = $SqlPort
+        AgentAddress = @($AgentAddress | Where-Object { $_ }); PortalProbe = [bool]$PortalProbe; PortalUrl = [string]$PortalUrl
+        WebconSqlServer = [string]$WebconSqlServer; WebconContentDatabase = $WebconContentDatabase; WebconDbMetrics = [bool]$WebconDbMetrics
+        WebconSqlReaderLogin = [string]$WebconSqlReaderLogin; McpConfigSql = [bool]$McpConfigSql
+        WebconConfigDatabase = [string]$WebconConfigDatabase; McpSqlReaderLogin = [string]$McpSqlReaderLogin
     }
+    $old = $Environments | Where-Object { $_.Name -eq $SelectedEnv } | Select-Object -First 1
+    if ($old) { $Environments[$Environments.IndexOf($old)] = $selObj } else { $Environments.Add($selObj) }
 }
+$RemoteEnvironments = @($Environments | Where-Object { -not $_.Local })
 
 # ---------------------------------------------------------------------
 Write-Step 'Generating configuration'
@@ -718,7 +1217,7 @@ $grafanaBind = '127.0.0.1'
 if ($GrafanaListenAll) { $grafanaBind = '0.0.0.0' }
 
 $vars = @{
-    ENVIRONMENT        = $EnvironmentName
+    ENVIRONMENT        = $StackLabel
     DATA_FWD           = ConvertTo-ForwardSlash $Layout.Data
     LOGS_FWD           = ConvertTo-ForwardSlash $Layout.Logs
     CONFIG_FWD         = ConvertTo-ForwardSlash $Layout.Config
@@ -726,6 +1225,9 @@ $vars = @{
     SECRETS_DIR_ALLOY  = ConvertTo-AlloyPath $Layout.Secrets
     CONFIG_DIR_ALLOY   = ConvertTo-AlloyPath $Layout.Config
     OTLP_BIND          = $otlpBind
+    OTLP_GRPC_PORT     = $OtlpGrpcPort
+    OTLP_HTTP_PORT     = $OtlpHttpPort
+    ALLOY_UI_PORT      = $AlloyUiPort
     GRAFANA_BIND       = $grafanaBind
     ALLOY_MEMORY_LIMIT = $AlloyMemoryLimit
     SQL_THRESHOLD_NS   = $thresholdNs
@@ -763,10 +1265,16 @@ if ($HttpsMode -ne 'internal')    { $removeHttpsBlocks = @('HTTPS_INTERNAL') } e
 if ($HttpsMode -ne 'certificate') { $removeHttpsBlocks += 'HTTPS_CERTIFICATE' }
 if ($HttpsMode -ne 'acme')        { $removeHttpsBlocks += 'HTTPS_ACME' } else { $removeHttpsBlocks += 'HTTPS_NOREDIRECT' }
 if (-not $EnableMcp)              { $removeHttpsBlocks += 'MCP' }
-if ($RemoteMode -and $WebconHost) { $vars.WEBCON_SELF_HOSTS = $WebconHost.Split('.')[0] }
-# WEBCON host IP addresses (Solr / Service called by IP) - excluded like the host name (alert W9, WEBCON – Operations dashboard)
+# WEBCON hosts and their IP addresses (Solr / Service called by IP) - excluded from the external API panels and alert W9
 $selfIps = @()
-if (-not $RemoteMode) { $selfIps = @(Get-HostIPv4Address) } elseif ($WebconHost) { $selfIps = @(Get-HostIPv4Address -ComputerName $WebconHost) }
+if (-not $RemoteMode) {
+    $selfIps = @(Get-HostIPv4Address)
+} else {
+    $selfHosts = @($RemoteEnvironments | Where-Object { $_.WebconHost } | ForEach-Object { ([string]$_.WebconHost).Split('.')[0] } | Select-Object -Unique)
+    if ($selfHosts) { $vars.WEBCON_SELF_HOSTS = $selfHosts -join '|' }
+    foreach ($e in ($RemoteEnvironments | Where-Object { $_.WebconHost })) { $selfIps += @(Get-HostIPv4Address -ComputerName $e.WebconHost) }
+    $selfIps = @($selfIps | Select-Object -Unique)
+}
 $selfIpRegex = ($selfIps | ForEach-Object { $_.Replace('.', '[.]') }) -join '|'
 if ($selfIpRegex) {
     $vars.WEBCON_SELF_HOSTS += "|$selfIpRegex"
@@ -775,22 +1283,46 @@ if ($selfIpRegex) {
 $removeBlocks = @('AGENT')
 if (-not $RemoteMode) { $removeBlocks += 'RECEIVE' }
 if (-not $EnableMssql) { $removeBlocks += 'MSSQL' }
-if ($EnableWebconSql) {
-    # Grafana (go-mssqldb): host:port or host\instance
-    $s = ConvertFrom-SqlServerName -Server $WebconSqlServer
-    $url = $s.Host
-    if ($s.Port) { $url = "$($s.Host):$($s.Port)" } elseif ($s.Instance) { $url = "$($s.Host)\$($s.Instance)" }
-    $vars.WEBCONSQL_URL = $url
-    $vars.WEBCONSQL_LOGIN = $WebconSqlReaderLogin
-    $vars.WEBCONSQL_DATABASE = $WebconContentDatabase
-    $vars.WEBCONSQL_ENCRYPT = 'false'
-    if ($SqlEncrypt) { $vars.WEBCONSQL_ENCRYPT = 'true' }
-    $vars.WEBCONSQL_TLS_SKIP_VERIFY = 'false'
-    if ($SqlTrustServerCertificate) { $vars.WEBCONSQL_TLS_SKIP_VERIFY = 'true' }
+
+# Grafana data sources of the WEBCON databases, one pair per environment (docs/projekt/projekt-wiele-srodowisk.md, D5)
+$sqlDataSources = @()
+$dsKnownEnvs = @($Environments | ForEach-Object { $_.Name }) + @($RemovedEnvironments | ForEach-Object { $_.Name })
+if (-not $RemoteMode) {
+    $dsEnv = $SelectedEnv
+    if (-not $dsEnv) { $dsEnv = $StackLabel }
+    if ($EnableWebconSql) {
+        $sqlDataSources += @{ Kind = 'content'; Environment = $dsEnv; Server = $WebconSqlServer; Login = $WebconSqlReaderLogin; Database = $WebconContentDatabase
+                              PasswordFile = $readerPwdFile; Encrypt = $SqlEncrypt; TlsSkipVerify = $SqlTrustServerCertificate }
+    }
+    if ($EnableMcpSql) {
+        $sqlDataSources += @{ Kind = 'mcp'; Environment = $dsEnv; Server = $McpSqlServer; Login = $McpSqlReaderLogin; Database = $WebconContentDatabase
+                              PasswordFile = $mcpPwdFile; Encrypt = $SqlEncrypt; TlsSkipVerify = $SqlTrustServerCertificate }
+    }
 } else {
-    $removeBlocks += 'WEBCONSQL'
+    foreach ($e in $RemoteEnvironments) {
+        if (-not $e.SqlHost) { continue }
+        $envDir = Get-EnvironmentSecretsDir -Layout $Layout -Environment $e
+        $server = "$($e.SqlHost),$($e.SqlPort)"
+        if ($e.WebconSqlReaderLogin) {
+            $sqlDataSources += @{ Kind = 'content'; Environment = $e.Name; Server = $server; Login = $e.WebconSqlReaderLogin; Database = $e.WebconContentDatabase
+                                  PasswordFile = (Join-Path $envDir 'grafana-sql-reader.txt'); Encrypt = $SqlEncrypt; TlsSkipVerify = $SqlTrustServerCertificate }
+        }
+        if ($e.McpConfigSql -and $EnableMcp -and $McpSql) {
+            $sqlDataSources += @{ Kind = 'mcp'; Environment = $e.Name; Server = $server; Login = $e.McpSqlReaderLogin; Database = $e.WebconContentDatabase
+                                  PasswordFile = (Join-Path $envDir 'mcp-sql-reader.txt'); Encrypt = $SqlEncrypt; TlsSkipVerify = $SqlTrustServerCertificate }
+        }
+    }
 }
-if ($ServiceLogPath) { $vars.SERVICE_LOG_GLOB = ConvertTo-AlloyPath $ServiceLogPath } else { $removeBlocks += 'SERVICELOGS' }
+# names of data sources to delete: versions <= 0.13.0, disabled and removed environments (Grafana does not remove them by itself)
+$dsActive = @($sqlDataSources | ForEach-Object { (Get-WebconSqlDataSourceName -Environment $_.Environment -Kind $_.Kind).Name })
+$dsDelete = @('WEBCON SQL', 'WEBCON MCP SQL')
+foreach ($n in ($dsKnownEnvs | Where-Object { $_ })) {
+    foreach ($kind in 'content', 'mcp') { $dsDelete += (Get-WebconSqlDataSourceName -Environment $n -Kind $kind).Name }
+}
+$dsYaml = New-WebconSqlDataSourceYaml -DataSource $sqlDataSources -Delete @($dsDelete | Where-Object { $dsActive -notcontains $_ })
+$vars.WEBCON_SQL_DATASOURCES = $dsYaml.DataSources
+$vars.DELETE_DATASOURCES = $dsYaml.Delete
+foreach ($d in $sqlDataSources) { Write-Info "Data source '$((Get-WebconSqlDataSourceName -Environment $d.Environment -Kind $d.Kind).Name)': $($d.Login) @ $($d.Server) / $($d.Database)" }if ($ServiceLogPath) { $vars.SERVICE_LOG_GLOB = ConvertTo-AlloyPath $ServiceLogPath } else { $removeBlocks += 'SERVICELOGS' }
 
 # Fallback mapping of WEBCON service names without the webcon.component marker (docs/projekt/projekt-nazwy-uslug-webcon.md)
 foreach ($k in 'WebconPortalServiceName', 'WebconServiceServiceName') {
@@ -810,6 +1342,13 @@ $vars.BLACKBOX_TARGETS = $Blackbox.Targets
 if (-not $Blackbox.Count) { $removeBlocks += 'BLACKBOX' }
 $vars.WEBCON_CONTENT_DB = $WebconContentDatabase
 if (-not $EnableWebconDb) { $removeBlocks += 'WEBCONDB' }
+
+# Forwarding: in remote mode the agent on the WEBCON host forwards (raw data, before its filters) - not the stack
+$fwdEndpoint = $ForwardOtlpEndpoint
+if ($RemoteMode) { $fwdEndpoint = '' }
+$fwd = New-ForwardConfig -Endpoint $fwdEndpoint -Protocol $ForwardOtlpProtocol -Signals $ForwardSignals -SecretsDir $Layout.Secrets
+foreach ($k in $fwd.Vars.Keys) { $vars[$k] = $fwd.Vars[$k] }
+$removeBlocks += $fwd.RemoveBlocks
 
 $rendered = @(
     @{ T = 'alloy\config.alloy';                                     O = 'alloy\config.alloy' }
@@ -946,7 +1485,7 @@ Install-WinSWService -Id $ServiceIds.Alloy -DisplayName 'Observability - Alloy' 
     -Description 'Grafana Alloy - OTLP/metrics/logs collector (WEBCON observability stack)' `
     -Executable $Exe.Alloy `
     -Arguments ("run `"$cfg\alloy\config.alloy`" --storage.path=`"$dat\alloy`" " +
-                "--server.http.listen-addr=127.0.0.1:12345 --disable-reporting") `
+                "--server.http.listen-addr=127.0.0.1:$AlloyUiPort --disable-reporting") `
     -WorkingDirectory "$dat\alloy" -LogDirectory "$($Layout.Logs)\alloy" `
     -DependsOn @($ServiceIds.Prometheus, $ServiceIds.Loki, $ServiceIds.Tempo) `
     -WinSWExe $Exe.WinSW -ServicesRoot $Layout.Services
@@ -996,7 +1535,7 @@ $ready = [ordered]@{
     Prometheus = 'http://127.0.0.1:9090/-/ready'
     Loki       = 'http://127.0.0.1:3100/ready'
     Tempo      = 'http://127.0.0.1:3200/ready'
-    Alloy      = 'http://127.0.0.1:12345/-/ready'
+    Alloy      = "http://127.0.0.1:$AlloyUiPort/-/ready"
     Grafana    = 'http://127.0.0.1:3000/api/health'
 }
 $failed = @()
@@ -1060,7 +1599,7 @@ if ($failed -notcontains 'Grafana') {
 Write-Step 'Firewall'
 $rules = @()
 if ($GrafanaListenAll) { $rules += @{ Name = 'Observability - Grafana'; Port = 3000 } }
-if ($OtlpListenAll)    { $rules += @{ Name = 'Observability - OTLP'; Port = '4317,4318' } }
+if ($OtlpListenAll)    { $rules += @{ Name = 'Observability - OTLP'; Port = "$OtlpGrpcPort,$OtlpHttpPort" } }
 if ($EnableHttps) {
     $httpsPorts = "$HttpsPort"
     if ($HttpsMode -eq 'acme' -and $HttpsPort -ne 80) { $httpsPorts = "80,$HttpsPort" }
@@ -1077,7 +1616,9 @@ foreach ($off in @(@{ Name = 'Observability - Grafana'; On = [bool]$GrafanaListe
     }
 }
 # Agents: no TLS or authentication - the only protection is restricting access to the agent host addresses
-if ($RemoteMode) { $rules += @{ Name = 'Observability - Agenci'; Port = "4317,4318,$ReceivePort"; RemoteAddress = $AgentAddress } }
+# (addresses of the agents of all environments; no addresses = no rule - an empty RemoteAddress would allow any address)
+$AllAgentAddress = @($RemoteEnvironments | ForEach-Object { $_.AgentAddress } | Where-Object { $_ } | Select-Object -Unique)
+if ($RemoteMode -and $AllAgentAddress) { $rules += @{ Name = 'Observability - Agenci'; Port = "$OtlpGrpcPort,$OtlpHttpPort,$ReceivePort"; RemoteAddress = $AllAgentAddress } }
 Get-NetFirewallRule -DisplayName 'Observability - Agenci' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 foreach ($rule in $rules) {
     Get-NetFirewallRule -DisplayName $rule.Name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
@@ -1096,40 +1637,82 @@ foreach ($rule in $rules) {
 if (-not $rules) { Write-Ok 'No changes - all services listen on localhost only.' }
 
 # ---------------------------------------------------------------------
-$BundleDir = $null
-if ($RemoteMode) {
-    Write-Step 'Agent bundle (WEBCON / SQL hosts)'
-    $BundleDir = New-AgentBundle -Layout $Layout -RepoRoot $RepoRoot -Versions $Versions -WebconHost $WebconHost -SqlHost $SqlHost -Settings ([ordered]@{
-        GeneratedAt          = (Get-Date).ToString('s')
-        EnvironmentName      = $EnvironmentName
-        CentralAddress       = $CentralAddress
-        CentralIPv4          = @($CentralIPv4)
-        AgentAddress         = @($AgentAddress)
-        OtlpPort             = 4317
-        ReceivePort          = $ReceivePort
-        WebconHost           = $WebconHost
-        SqlHost              = $SqlHost
-        SqlInstanceName      = $SqlInstanceName
-        SqlPort              = $SqlPort
-        SqlEncrypt           = $SqlEncrypt
-        SqlTrustServerCertificate = $SqlTrustServerCertificate
-        WebconContentDatabase = $WebconContentDatabase
-        WebconDbMetrics      = [bool]$WebconDbMetrics
-        PortalProbe          = [bool]$PortalProbe
-        PortalUrl            = [string]$PortalUrl
-        ExporterLogin        = $AgentExporterLogin
-        ReaderLogin          = $(if ($EnableWebconSql) { $WebconSqlReaderLogin } else { '' })
-        SqlSpanThresholdNs   = $thresholdNs
-        SqlSpanThresholdText = $thresholdText
-        AlloyMemoryLimit     = $AlloyMemoryLimit
-        ProcessInclude       = $ProcessInclude
-    }) -Secrets @{ ExporterPassword = $AgentExporterPlain; ReaderPassword = $WebconSqlReaderPlain } -Release $Release
+$BundleDirs = @()
+Remove-StaleAgentBundle -Layout $Layout -Keep @($RemoteEnvironments | ForEach-Object { $_.Name })
+if ($RemoteMode -and $RemoteEnvironments) {
+    Write-Step 'Agent bundles (WEBCON / SQL hosts, one per environment)'
+    foreach ($e in $RemoteEnvironments) {
+        Write-Info "Environment $($e.Name):"
+        $envDir = Get-EnvironmentSecretsDir -Layout $Layout -Environment $e
+        New-Directory $envDir
+        # mssql exporter password of the agent on the SQL host - stored here so that a reinstallation produces the same bundle
+        $exporterPlain = $null
+        if ($e.SqlHost) {
+            $exporterPwdFile = Join-Path $envDir 'agent-mssql-exporter.txt'
+            if (Test-Path -LiteralPath $exporterPwdFile) {
+                $exporterPlain = [IO.File]::ReadAllText($exporterPwdFile, [Text.Encoding]::UTF8)
+            } else {
+                $exporterPlain = New-RandomPassword
+                Set-SecretFile -Path $exporterPwdFile -Content $exporterPlain
+                Write-Ok 'Generated the SQL exporter login password (agent on the SQL host).'
+            }
+        }
+        $readerLogin = ''
+        $readerPlain = $null
+        if ($e.SqlHost -and $e.WebconSqlReaderLogin) {
+            $readerPwdPath = Join-Path $envDir 'grafana-sql-reader.txt'
+            if (Test-Path -LiteralPath $readerPwdPath) {
+                $readerLogin = [string]$e.WebconSqlReaderLogin
+                $readerPlain = [IO.File]::ReadAllText($readerPwdPath, [Text.Encoding]::UTF8)
+            } else {
+                Write-Warn "No password of login $($e.WebconSqlReaderLogin) ($readerPwdPath) - the SQL host script will not create it; run the installer with -EnvironmentName $($e.Name)."
+            }
+        }
+        $bundleSecrets = @{ ExporterPassword = $exporterPlain; ReaderPassword = $readerPlain }
+        # Forwarding headers (API keys) travel in the bundle like the SQL passwords
+        if ($ForwardOtlpEndpoint -and (Test-Path -LiteralPath $ForwardHeadersPath)) { $bundleSecrets.ForwardOtlpHeaders = [IO.File]::ReadAllText($ForwardHeadersPath) }
+        $sqlInstance = 'MSSQLSERVER'
+        if ($e.SqlInstanceName) { $sqlInstance = [string]$e.SqlInstanceName }
+        $sqlPortValue = 1433
+        if ($e.SqlPort) { $sqlPortValue = [int]$e.SqlPort }
+        $contentDb = 'WEBCON_Content'
+        if ($e.WebconContentDatabase) { $contentDb = [string]$e.WebconContentDatabase }
+        $probe = $true
+        if ($null -ne $e.PortalProbe) { $probe = [bool]$e.PortalProbe }
+        $BundleDirs += New-AgentBundle -Layout $Layout -RepoRoot $RepoRoot -Versions $Versions -WebconHost $e.WebconHost -SqlHost $e.SqlHost -Settings ([ordered]@{
+            GeneratedAt          = (Get-Date).ToString('s')
+            EnvironmentName      = $e.Name
+            CentralAddress       = $CentralAddress
+            CentralIPv4          = @($CentralIPv4)
+            AgentAddress         = @($e.AgentAddress)
+            OtlpPort             = $OtlpGrpcPort
+            ReceivePort          = $ReceivePort
+            WebconHost           = [string]$e.WebconHost
+            SqlHost              = [string]$e.SqlHost
+            SqlInstanceName      = $sqlInstance
+            SqlPort              = $sqlPortValue
+            SqlEncrypt           = $SqlEncrypt
+            SqlTrustServerCertificate = $SqlTrustServerCertificate
+            WebconContentDatabase = $contentDb
+            WebconDbMetrics      = [bool]$e.WebconDbMetrics
+            PortalProbe          = $probe
+            PortalUrl            = [string]$e.PortalUrl
+            ExporterLogin        = $AgentExporterLogin
+            ReaderLogin          = $readerLogin
+            SqlSpanThresholdNs   = $thresholdNs
+            SqlSpanThresholdText = $thresholdText
+            AlloyMemoryLimit     = $AlloyMemoryLimit
+            ProcessInclude       = $ProcessInclude
+            ForwardOtlpEndpoint  = [string]$ForwardOtlpEndpoint
+            ForwardOtlpProtocol  = $ForwardOtlpProtocol
+            ForwardSignals       = @($ForwardSignals)
+        }) -Secrets $bundleSecrets -Release $Release
+    }
 }
-
 # ---------------------------------------------------------------------
-Save-InstallSettings -Layout $Layout -Settings @{
+$InstallSettings = @{
     Root                    = $Layout.Root
-    EnvironmentName         = $EnvironmentName
+    StackEnvironmentName    = $StackEnvironmentName
     InstalledAt             = (Get-Date).ToString('s')
     StackVersion            = $Release.Version
     StackCommit             = $Release.Commit
@@ -1145,6 +1728,12 @@ Save-InstallSettings -Layout $Layout -Settings @{
     WebconContentDatabase   = $WebconContentDatabase
     GrafanaListenAll        = [bool]$GrafanaListenAll
     OtlpListenAll           = [bool]$OtlpListenAll
+    OtlpGrpcPort            = $OtlpGrpcPort
+    OtlpHttpPort            = $OtlpHttpPort
+    AlloyUiPort             = $AlloyUiPort
+    ForwardOtlpEndpoint     = [string]$ForwardOtlpEndpoint
+    ForwardOtlpProtocol     = $ForwardOtlpProtocol
+    ForwardSignals          = @($ForwardSignals)
     EnableHttps             = [bool]$EnableHttps
     HttpsPort               = $HttpsPort
     HttpsMode               = $HttpsMode
@@ -1153,6 +1742,9 @@ Save-InstallSettings -Layout $Layout -Settings @{
     AcmeEmail               = [string]$AcmeEmail
     EnableMcp               = [bool]$EnableMcp
     McpSql                  = [bool]$McpSql
+    McpConfigSql            = [bool]$McpConfigSql
+    WebconConfigDatabase    = [string]$WebconConfigDatabase
+    McpSqlReaderLogin       = [string]$McpSqlReaderLogin
     McpUrl                  = $McpUrl
     SkipCommunityDashboards = [bool]$SkipCommunityDashboards
     RetentionMetricsDays    = $RetentionMetricsDays
@@ -1175,6 +1767,12 @@ Save-InstallSettings -Layout $Layout -Settings @{
     CentralAddress          = $CentralAddress
     AgentAddress            = @($AgentAddress | Where-Object { $_ })
 }
+# Environments: local = name only (its settings are the keys above), remote = all fields (top-level keys removed)
+$InstallSettings.Environments = @($Environments | ForEach-Object {
+    if ($_.Local) { [ordered]@{ Name = $_.Name; Local = $true } } else { $_ }
+})
+if ($RemoteMode) { foreach ($k in $EnvFields) { $InstallSettings.Remove($k) } }
+Save-InstallSettings -Layout $Layout -Settings $InstallSettings
 
 Write-Step 'Copying installation files'
 $AppDir = Copy-StackApp -SourceRoot $RepoRoot -Layout $Layout -Release $Release -Files $PackageFiles
@@ -1183,7 +1781,10 @@ if ($ConfigureWebcon) {
     Write-Step 'Configuring OpenTelemetry in WEBCON'
     $sqlMode = 'Threshold'
     if ($thresholdNs -eq 0) { $sqlMode = 'All' }
-    & (Join-Path $RepoRoot 'scripts\Set-WebconTelemetry.ps1') -SqlTracing $sqlMode
+    $telemetryParams = @{ SqlTracing = $sqlMode; OtlpEndpoint = "http://localhost:$OtlpHttpPort" }
+    # No prompts; -Force alone would disable exporters of other monitoring systems, so they are kept
+    if ($NonInteractive) { $telemetryParams.Force = $true; $telemetryParams.KeepOtherExporters = $true }
+    & (Join-Path $RepoRoot 'scripts\Set-WebconTelemetry.ps1') @telemetryParams
 }
 
 # ---------------------------------------------------------------------
@@ -1203,8 +1804,13 @@ if ($EnableMcp) {
     Write-Info "            Claude Code: claude mcp add --transport http grafana $McpUrl --header `"X-Grafana-Service-Account-Token: <token>`""
     Write-Info "            Token of the mcp-reader account: $McpTokenFile; own tokens: Grafana > Administration > Service accounts"
 }
-Write-Info 'OTLP        http://localhost:4318 (HTTP), localhost:4317 (gRPC)'
-Write-Info 'Alloy UI    http://localhost:12345'
+Write-Info "OTLP        http://localhost:$OtlpHttpPort (HTTP), localhost:$OtlpGrpcPort (gRPC)"
+Write-Info "Alloy UI    http://localhost:$AlloyUiPort"
+if ($ForwardOtlpEndpoint) {
+    $fwdBy = ''
+    if ($RemoteMode) { $fwdBy = ' (agent on the WEBCON host - reinstall the agent after a change)' }
+    Write-Info "Forwarding  $ForwardOtlpEndpoint ($ForwardOtlpProtocol)$fwdBy"
+}
 Write-Info 'Prometheus  http://localhost:9090'
 Write-Info "SQL filter  $thresholdText"
 Write-Info "Logs        $($Layout.Logs)"
@@ -1213,18 +1819,21 @@ if (-not (Test-PathInside -Path $RepoRoot -Parent $AppDir)) { Write-Info "      
 if ($RemoteMode) {
     Write-Host ''
     Write-Host 'Next steps (agents)' -ForegroundColor White
-    Write-Info "1. Copy $BundleDir.zip to the target hosts and extract it (e.g. C:\Install\agent-bundle)."
+    if (-not $BundleDirs) { Write-Info 'No environments - add one: -EnvironmentName <name> -WebconHost <host> -SqlHost <host>.' }
+    Write-Info '1. Copy the bundle of the environment (agent-bundle-<environment>.zip) to its hosts and extract it (e.g. C:\Install\agent-bundle).'
     Write-Info '   The bundle contains SQL login passwords - delete it from the hosts after installation.'
-    $n = 2
-    foreach ($w in (Get-ChildItem -LiteralPath $BundleDir -Filter '0*.ps1' | Sort-Object Name)) {
-        Write-Info "$n. $($w.Name)  (PowerShell as administrator, on the host named in the file name)"
-        $n++
+    Write-Info '2. On each host, in the order of the numbers (PowerShell as administrator, on the host named in the file name):'
+    foreach ($b in $BundleDirs) {
+        $scripts = @(Get-ChildItem -LiteralPath $b -Filter '0*.ps1' | Sort-Object Name | ForEach-Object { $_.Name })
+        $envName = Split-Path -Leaf $b
+        Write-Info "   ${envName}: $(Join-Path $Layout.Root "agent-bundle-$envName.zip") - $($scripts -join ', ')"
     }
-    Write-Info "$n. Here: $AppDir\Test-ObservabilityStack.ps1"
-    Write-Info "Details: $BundleDir\README.txt"
-} else {
+    Write-Info "3. Here: $AppDir\Test-ObservabilityStack.ps1"
+    Write-Info 'Details: README.txt in the bundle.'} else {
     if (-not $ConfigureWebcon) {
-        Write-Info "WEBCON      run $AppDir\scripts\Set-WebconTelemetry.ps1 to send telemetry to Alloy."
+        $endpointArg = ''
+        if ($OtlpHttpPort -ne 4318) { $endpointArg = " -OtlpEndpoint http://localhost:$OtlpHttpPort" }
+        Write-Info "WEBCON      run $AppDir\scripts\Set-WebconTelemetry.ps1$endpointArg to send telemetry to Alloy."
     }
     Write-Info "Test        $AppDir\Test-ObservabilityStack.ps1"
 }

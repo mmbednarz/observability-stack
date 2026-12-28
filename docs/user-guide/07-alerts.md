@@ -24,6 +24,8 @@ Click a rule to see its description, current value, state history, and the **Vie
 
 Severity (the `severity` label): **critical** – respond immediately; **warning** – check within the day.
 
+**Environments:** each rule is evaluated separately per WEBCON environment (the `environment` label) – one rule can fire for `PROD` and be normal for `TEST`. The summary starts with the environment name, e.g. `[PROD] Portal requests p95 4.2 s (threshold 3 s)`; rules about the stack components – `[observability]`. After an environment is renamed or removed, *W4* and *O3* report the old name for up to 24 hours.
+
 ## WEBCON rules
 
 | ID | Alert | When | Severity | What to do |

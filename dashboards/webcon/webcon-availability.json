@@ -20,7 +20,7 @@
       "title": "WEBCON – Performance",
       "type": "link",
       "icon": "dashboard",
-      "url": "/d/webcon-performance",
+      "url": "/d/webcon-performance?${env:queryparam}",
       "tooltip": "",
       "keepTime": true,
       "includeVars": false,
@@ -44,6 +44,34 @@
   "templating": {
     "list": [
       {
+        "name": "env",
+        "label": "Environment",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(up, environment)",
+          "refId": "env"
+        },
+        "definition": "label_values(up, environment)",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "sort": 1,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "description": "WEBCON environment (environment label). \"All\" also includes data collected before the label was introduced."
+      },
+      {
         "name": "instance",
         "label": "Address",
         "type": "query",
@@ -52,10 +80,10 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(probe_success{job=\"integrations/blackbox\"}, instance)",
+          "query": "label_values(probe_success{environment=~\"$env\",job=\"integrations/blackbox\"}, instance)",
           "refId": "instance"
         },
-        "definition": "label_values(probe_success{job=\"integrations/blackbox\"}, instance)",
+        "definition": "label_values(probe_success{environment=~\"$env\",job=\"integrations/blackbox\"}, instance)",
         "refresh": 2,
         "includeAll": true,
         "multi": true,
@@ -93,7 +121,7 @@
       "type": "stat",
       "id": 2,
       "title": "Status",
-      "description": "HTTP probe every 30 s. Portal: /health with the Host: localhost header (WEBCON responds anonymously only for localhost) - requires code 200 and the Healthy status (including access to the configuration database). Additional addresses (-ProbeUrl): code 2xx.",
+      "description": "HTTP probe every 30 s. Portal: /health with the Host: localhost header (the host name when the IIS bindings have only host names) - requires code 200 and the Healthy status (including access to the configuration database). Additional addresses (-ProbeUrl): code 2xx.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -110,7 +138,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "min by (instance) (probe_success{job=\"integrations/blackbox\",instance=~\"$instance\"})",
+          "expr": "min by (instance) (probe_success{environment=~\"$env\",job=\"integrations/blackbox\",instance=~\"$instance\"})",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -192,7 +220,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "min by (instance) ((probe_ssl_earliest_cert_expiry{job=\"integrations/blackbox\",instance=~\"$instance\"} - time()) / 86400)",
+          "expr": "min by (instance) ((probe_ssl_earliest_cert_expiry{environment=~\"$env\",job=\"integrations/blackbox\",instance=~\"$instance\"} - time()) / 86400)",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -262,7 +290,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (instance) (probe_http_status_code{job=\"integrations/blackbox\",instance=~\"$instance\"})",
+          "expr": "max by (instance) (probe_http_status_code{environment=~\"$env\",job=\"integrations/blackbox\",instance=~\"$instance\"})",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -332,7 +360,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (instance) (probe_duration_seconds{job=\"integrations/blackbox\",instance=~\"$instance\"})",
+          "expr": "max by (instance) (probe_duration_seconds{environment=~\"$env\",job=\"integrations/blackbox\",instance=~\"$instance\"})",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -391,7 +419,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (phase) (probe_http_duration_seconds{job=\"integrations/blackbox\",instance=~\"$instance\"})",
+          "expr": "sum by (phase) (probe_http_duration_seconds{environment=~\"$env\",job=\"integrations/blackbox\",instance=~\"$instance\"})",
           "legendFormat": "{{phase}}",
           "refId": "A",
           "range": true
@@ -454,7 +482,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "min by (instance) (probe_success{job=\"integrations/blackbox\",instance=~\"$instance\"})",
+          "expr": "min by (instance) (probe_success{environment=~\"$env\",job=\"integrations/blackbox\",instance=~\"$instance\"})",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "range": true
@@ -545,7 +573,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(webcon_db_timeouts_overdue)",
+          "expr": "sum(webcon_db_timeouts_overdue{environment=~\"$env\"})",
           "legendFormat": "timeouts",
           "refId": "A",
           "range": true
@@ -611,7 +639,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(webcon_db_recurrent_actions_overdue)",
+          "expr": "sum(webcon_db_recurrent_actions_overdue{environment=~\"$env\"})",
           "legendFormat": "actions",
           "refId": "A",
           "range": true
@@ -677,7 +705,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "clamp_min(sum(webcon_db_mails{attempts!~\"0|1|2\"}) - (sum(webcon_db_mails{attempts!~\"0|1|2\"} offset 30m) or sum(webcon_db_mails{attempts!~\"0|1|2\"})), 0)",
+          "expr": "clamp_min(sum(webcon_db_mails{environment=~\"$env\",attempts!~\"0|1|2\"}) - (sum(webcon_db_mails{environment=~\"$env\",attempts!~\"0|1|2\"} offset 30m) or sum(webcon_db_mails{environment=~\"$env\",attempts!~\"0|1|2\"})), 0)",
           "legendFormat": "emails",
           "refId": "A",
           "range": true
@@ -743,7 +771,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(webcon_db_mails)",
+          "expr": "sum(webcon_db_mails{environment=~\"$env\"})",
           "legendFormat": "emails",
           "refId": "A",
           "range": true
@@ -805,7 +833,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(webcon_db_timeouts_overdue)",
+          "expr": "sum(webcon_db_timeouts_overdue{environment=~\"$env\"})",
           "legendFormat": "overdue timeouts",
           "refId": "A",
           "range": true
@@ -815,7 +843,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(webcon_db_recurrent_actions_overdue)",
+          "expr": "sum(webcon_db_recurrent_actions_overdue{environment=~\"$env\"})",
           "legendFormat": "cyclical actions with errors",
           "refId": "B",
           "range": true
@@ -874,7 +902,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (attempts) (webcon_db_mails)",
+          "expr": "sum by (attempts) (webcon_db_mails{environment=~\"$env\"})",
           "legendFormat": "attempts: {{attempts}}",
           "refId": "A",
           "range": true
@@ -937,7 +965,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (table) (webcon_db_table_rows{kind=\"queue\"})",
+          "expr": "max by (table) (webcon_db_table_rows{environment=~\"$env\",kind=\"queue\"})",
           "legendFormat": "{{table}}",
           "refId": "A",
           "range": true
@@ -996,7 +1024,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (database, table) (webcon_db_table_rows{kind=\"queue\"})",
+          "expr": "max by (database, table) (webcon_db_table_rows{environment=~\"$env\",kind=\"queue\"})",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -1082,7 +1110,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(delta(webcon_db_table_rows{kind=\"elements\"}[$__interval] offset -$__interval))",
+          "expr": "sum(delta(webcon_db_table_rows{environment=~\"$env\",kind=\"elements\"}[$__interval] offset -$__interval))",
           "legendFormat": "instances",
           "refId": "A",
           "range": true
@@ -1142,7 +1170,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(webcon_db_table_rows{kind=\"elements\"})",
+          "expr": "sum(webcon_db_table_rows{environment=~\"$env\",kind=\"elements\"})",
           "legendFormat": "WFElements",
           "refId": "A",
           "range": true
@@ -1201,7 +1229,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (database, table) (webcon_db_table_rows{kind=\"log\"})",
+          "expr": "max by (database, table) (webcon_db_table_rows{environment=~\"$env\",kind=\"log\"})",
           "legendFormat": "",
           "refId": "A",
           "instant": true,

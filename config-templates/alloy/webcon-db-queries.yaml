@@ -80,12 +80,16 @@ metrics:
       SELECT N'{{WEBCON_CONTENT_DB}}' AS [database], COUNT(e.ETM_TIMID) AS timeouts
       FROM [{{WEBCON_CONTENT_DB}}].dbo.WFElementTimeouts AS e
       JOIN [{{WEBCON_CONTENT_DB}}].dbo.WFTimeouts AS t ON t.TIM_ID = e.ETM_TIMID
+      -- TIM_IsNightOnly was removed in WEBCON 2027.1: the unqualified name resolves to WFTimeouts when the column exists,
+      -- otherwise to the constant 0 from "missing" (do not add an alias prefix)
+      CROSS JOIN (SELECT 0 AS TIM_IsNightOnly) AS missing
+      CROSS APPLY (SELECT (SELECT TIM_IsNightOnly FROM [{{WEBCON_CONTENT_DB}}].dbo.WFTimeouts AS tn WHERE tn.TIM_ID = e.ETM_TIMID) AS night_only) AS n
       JOIN [{{WEBCON_CONTENT_DB}}].dbo.WFSteps AS s ON s.STP_ID = t.TIM_STPID
       JOIN [{{WEBCON_CONTENT_DB}}].dbo.WorkFlows AS w ON w.WF_ID = s.STP_WFID
       JOIN [{{WEBCON_CONTENT_DB}}].dbo.WFDefinitions AS d ON d.DEF_ID = w.WF_WFDEFID AND d.DEF_EnableTimeouts = 1
       WHERE e.ETM_ServiceName IS NULL
         AND e.ETM_Status = 0
-        AND t.TIM_IsNightOnly = 0
+        AND n.night_only = 0
         AND e.ETM_ExpireTime < GETDATE()
         AND e.ETM_OccurrenceErrorsCount < 10
         AND (t.TIM_RepeatCount = 0 OR t.TIM_RepeatCount > e.ETM_OccurrenceCount)

@@ -24,7 +24,7 @@
       "icon": "dashboard",
       "tags": [],
       "targetBlank": false,
-      "url": "/d/webcon-performance",
+      "url": "/d/webcon-performance?${env:queryparam}",
       "keepTime": true,
       "includeVars": false
     },
@@ -36,7 +36,7 @@
       "icon": "dashboard",
       "tags": [],
       "targetBlank": false,
-      "url": "/d/windows-host",
+      "url": "/d/windows-host?${env:queryparam}",
       "keepTime": true,
       "includeVars": false
     },
@@ -56,6 +56,57 @@
   "templating": {
     "list": [
       {
+        "name": "env",
+        "label": "Environment",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(up, environment)",
+          "refId": "env"
+        },
+        "definition": "label_values(up, environment)",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": false,
+        "allValue": ".*",
+        "sort": 1,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "description": "WEBCON environment (environment label). Select one environment - panels aggregate the selected data. \"All\" also includes data collected before the label was introduced."
+      },
+      {
+        "name": "instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(up{environment=~\"$env\",job=\"integrations/mssql\"}, instance)",
+          "refId": "instance"
+        },
+        "definition": "label_values(up{environment=~\"$env\",job=\"integrations/mssql\"}, instance)",
+        "refresh": 2,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "sort": 1,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
         "name": "db",
         "label": "Databases",
         "type": "query",
@@ -64,10 +115,10 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(mssql_database_file_size_bytes{job=\"integrations/mssql\"}, db)",
+          "query": "label_values(mssql_database_file_size_bytes{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}, db)",
           "refId": "db"
         },
-        "definition": "label_values(mssql_database_file_size_bytes{job=\"integrations/mssql\"}, db)",
+        "definition": "label_values(mssql_database_file_size_bytes{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}, db)",
         "refresh": 2,
         "includeAll": true,
         "multi": true,
@@ -121,7 +172,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(mssql_batch_requests_total{job=\"integrations/mssql\"}[$__rate_interval]))",
+          "expr": "sum(rate(mssql_batch_requests_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -182,7 +233,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(mssql_connections{job=\"integrations/mssql\",db=~\"$db\"})",
+          "expr": "sum(mssql_connections{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",db=~\"$db\"})",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -243,7 +294,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "mssql_page_life_expectancy_seconds{job=\"integrations/mssql\"}",
+          "expr": "mssql_page_life_expectancy_seconds{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -316,7 +367,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "mssql_server_total_memory_bytes{job=\"integrations/mssql\"}",
+          "expr": "mssql_server_total_memory_bytes{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -377,7 +428,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "mssql_blocked_sessions{job=\"integrations/mssql\"}",
+          "expr": "mssql_blocked_sessions{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -446,7 +497,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(mssql_deadlocks_total{job=\"integrations/mssql\"}[$__range]))",
+          "expr": "sum(increase(mssql_deadlocks_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}[$__range]))",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -524,7 +575,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(mssql_batch_requests_total{job=\"integrations/mssql\"}[$__rate_interval]))",
+          "expr": "sum(rate(mssql_batch_requests_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "batches",
           "refId": "A",
           "range": true
@@ -534,7 +585,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(mssql_sql_compilations_total{job=\"integrations/mssql\"}[$__rate_interval]))",
+          "expr": "sum(rate(mssql_sql_compilations_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "compilations",
           "refId": "B",
           "range": true
@@ -544,7 +595,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(mssql_sql_recompilations_total{job=\"integrations/mssql\"}[$__rate_interval]))",
+          "expr": "sum(rate(mssql_sql_recompilations_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "recompilations",
           "refId": "C",
           "range": true
@@ -599,7 +650,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (db) (rate(mssql_transactions_total{job=\"integrations/mssql\",db=~\"$db\"}[$__rate_interval]))",
+          "expr": "sum by (db) (rate(mssql_transactions_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",db=~\"$db\"}[$__rate_interval]))",
           "legendFormat": "{{db}}",
           "refId": "A",
           "range": true
@@ -654,7 +705,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (db, status) (mssql_active_requests{job=\"integrations/mssql\",db=~\"$db\"})",
+          "expr": "sum by (db, status) (mssql_active_requests{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",db=~\"$db\"})",
           "legendFormat": "{{db}} {{status}}",
           "refId": "A",
           "range": true
@@ -726,7 +777,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (category) (rate(mssql_wait_time_seconds_total{job=\"integrations/mssql\"}[$__rate_interval]))",
+          "expr": "sum by (category) (rate(mssql_wait_time_seconds_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{category}}",
           "refId": "A",
           "range": true
@@ -789,7 +840,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (category) (rate(mssql_wait_time_seconds_total{job=\"integrations/mssql\"}[$__rate_interval])) / sum by (category) (rate(mssql_waiting_tasks_total{job=\"integrations/mssql\"}[$__rate_interval]))",
+          "expr": "sum by (category) (rate(mssql_wait_time_seconds_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}[$__rate_interval])) / sum by (category) (rate(mssql_waiting_tasks_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "{{category}}",
           "refId": "A",
           "range": true
@@ -844,7 +895,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum(rate(mssql_signal_wait_time_seconds_total{job=\"integrations/mssql\"}[$__rate_interval])) / sum(rate(mssql_wait_time_seconds_total{job=\"integrations/mssql\"}[$__rate_interval]))",
+          "expr": "100 * sum(rate(mssql_signal_wait_time_seconds_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}[$__rate_interval])) / sum(rate(mssql_wait_time_seconds_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "signal wait %",
           "refId": "A",
           "range": true
@@ -914,7 +965,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "mssql_blocked_sessions{job=\"integrations/mssql\"}",
+          "expr": "mssql_blocked_sessions{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}",
           "legendFormat": "blocked",
           "refId": "A",
           "range": true
@@ -924,7 +975,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "mssql_blocked_wait_seconds_max{job=\"integrations/mssql\"}",
+          "expr": "mssql_blocked_wait_seconds_max{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}",
           "legendFormat": "longest wait",
           "refId": "B",
           "range": true
@@ -1000,7 +1051,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(mssql_lock_waits_total{job=\"integrations/mssql\"}[$__rate_interval]))",
+          "expr": "sum(rate(mssql_lock_waits_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "lock waits",
           "refId": "A",
           "range": true
@@ -1010,7 +1061,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(mssql_lock_timeouts_total{job=\"integrations/mssql\"}[$__rate_interval]))",
+          "expr": "sum(rate(mssql_lock_timeouts_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}[$__rate_interval]))",
           "legendFormat": "lock timeouts",
           "refId": "B",
           "range": true
@@ -1065,7 +1116,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(mssql_deadlocks_total{job=\"integrations/mssql\"}[$__rate_interval])) * 60",
+          "expr": "sum(rate(mssql_deadlocks_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}[$__rate_interval])) * 60",
           "legendFormat": "deadlocks",
           "refId": "A",
           "range": true
@@ -1133,7 +1184,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (db, operation) (rate(mssql_io_stall_seconds_total{job=\"integrations/mssql\",db=~\"$db\"}[$__rate_interval])) / sum by (db, operation) (rate(mssql_io_operations_total{job=\"integrations/mssql\",db=~\"$db\"}[$__rate_interval]))",
+          "expr": "sum by (db, operation) (rate(mssql_io_stall_seconds_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",db=~\"$db\"}[$__rate_interval])) / sum by (db, operation) (rate(mssql_io_operations_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",db=~\"$db\"}[$__rate_interval]))",
           "legendFormat": "{{db}} {{operation}}",
           "refId": "A",
           "range": true
@@ -1188,7 +1239,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (db, operation) (rate(mssql_io_operations_total{job=\"integrations/mssql\",db=~\"$db\"}[$__rate_interval]))",
+          "expr": "sum by (db, operation) (rate(mssql_io_operations_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",db=~\"$db\"}[$__rate_interval]))",
           "legendFormat": "{{db}} {{operation}}",
           "refId": "A",
           "range": true
@@ -1243,7 +1294,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (db, operation) (rate(mssql_io_bytes_total{job=\"integrations/mssql\",db=~\"$db\"}[$__rate_interval]))",
+          "expr": "sum by (db, operation) (rate(mssql_io_bytes_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",db=~\"$db\"}[$__rate_interval]))",
           "legendFormat": "{{db}} {{operation}}",
           "refId": "A",
           "range": true
@@ -1311,7 +1362,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "mssql_server_total_memory_bytes{job=\"integrations/mssql\"}",
+          "expr": "mssql_server_total_memory_bytes{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}",
           "legendFormat": "committed",
           "refId": "A",
           "range": true
@@ -1321,7 +1372,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "mssql_server_target_memory_bytes{job=\"integrations/mssql\"}",
+          "expr": "mssql_server_target_memory_bytes{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}",
           "legendFormat": "target",
           "refId": "B",
           "range": true
@@ -1331,7 +1382,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "mssql_os_memory{job=\"integrations/mssql\",state=\"available\"}",
+          "expr": "mssql_os_memory{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",state=\"available\"}",
           "legendFormat": "available in OS",
           "refId": "C",
           "range": true
@@ -1386,7 +1437,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "mssql_page_life_expectancy_seconds{job=\"integrations/mssql\"}",
+          "expr": "mssql_page_life_expectancy_seconds{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}",
           "legendFormat": "PLE",
           "refId": "A",
           "range": true
@@ -1441,7 +1492,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "mssql_memory_grants_pending{job=\"integrations/mssql\"}",
+          "expr": "mssql_memory_grants_pending{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}",
           "legendFormat": "pending grants",
           "refId": "A",
           "range": true
@@ -1451,7 +1502,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "mssql_buffer_cache_hit_ratio{job=\"integrations/mssql\"}",
+          "expr": "mssql_buffer_cache_hit_ratio{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\"}",
           "legendFormat": "buffer cache hits %",
           "refId": "B",
           "range": true
@@ -1540,7 +1591,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (db) (mssql_database_file_size_bytes{job=\"integrations/mssql\",db=~\"$db\",type=\"data\"})",
+          "expr": "sum by (db) (mssql_database_file_size_bytes{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",db=~\"$db\",type=\"data\"})",
           "legendFormat": "{{db}}",
           "refId": "A",
           "range": false,
@@ -1600,7 +1651,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (db) (mssql_log_size_bytes{job=\"integrations/mssql\",db=~\"$db\"})",
+          "expr": "sum by (db) (mssql_log_size_bytes{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",db=~\"$db\"})",
           "legendFormat": "{{db}}",
           "refId": "A",
           "range": false,
@@ -1660,7 +1711,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "100 * sum by (db) (mssql_log_used_bytes{job=\"integrations/mssql\",db=~\"$db\"}) / sum by (db) (mssql_log_size_bytes{job=\"integrations/mssql\",db=~\"$db\"})",
+          "expr": "100 * sum by (db) (mssql_log_used_bytes{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",db=~\"$db\"}) / sum by (db) (mssql_log_size_bytes{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",db=~\"$db\"})",
           "legendFormat": "{{db}}",
           "refId": "A",
           "range": false,
@@ -1729,7 +1780,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (db, type) (mssql_database_file_size_bytes{job=\"integrations/mssql\",db=~\"$db\"})",
+          "expr": "sum by (db, type) (mssql_database_file_size_bytes{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",db=~\"$db\"})",
           "legendFormat": "{{db}} {{type}}",
           "refId": "A",
           "range": true
@@ -1788,7 +1839,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (db) (increase(mssql_log_growths_total{job=\"integrations/mssql\",db=~\"$db\"}[$__rate_interval]))",
+          "expr": "sum by (db) (increase(mssql_log_growths_total{environment=~\"$env\",job=\"integrations/mssql\",instance=~\"$instance\",db=~\"$db\"}[$__rate_interval]))",
           "legendFormat": "{{db}}",
           "refId": "A",
           "range": true
@@ -1865,7 +1916,7 @@
           "limit": 50,
           "spss": 10,
           "tableType": "spans",
-          "query": "{ span.db.system.name != nil || span.db.system != nil || name = \"SqlQuery\" } | select(span.db.namespace, span.db.query.text, span.db.statement)"
+          "query": "{ resource.environment =~ \"$env\" && (span.db.system.name != nil || span.db.system != nil || name = \"SqlQuery\") } | select(span.db.namespace, span.db.query.text, span.db.statement)"
         }
       ],
       "fieldConfig": {
